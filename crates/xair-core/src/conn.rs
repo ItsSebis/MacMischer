@@ -1,11 +1,16 @@
 //! Network thread: discovery handshake, full sync, keepalives, coalesced sends, reconnect.
+//!
+//! Recovery from outages: when the mixer stops answering, the socket is reopened (a socket can go
+//! bad across sleep or network changes) and, while it stays silent, the mixer is searched for again
+//! by name in case it came back at a new address. If the thread panics it is restarted.
 
 use crate::state::{MixerInfo, Status};
-use crate::Shared;
-use crossbeam_channel::{Receiver, TryRecvError};
+use crate::{lock, write, Shared};
+use crossbeam_channel::{Receiver, RecvTimeoutError, TryRecvError};
 use rosc::{OscMessage, OscType};
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use xair_proto::{meters, osc, Param, Value};
@@ -16,7 +21,31 @@ pub(crate) enum Cmd {
     Resync,
     Rta(bool),
     Shutdown,
+    /// Make the network thread panic (tests of the restart path).
+    #[cfg(test)]
+    Crash,
 }
+
+/// Finds a mixer again after it stopped answering: gets its last known info and address, returns
+/// where it is now. Called on a helper thread, so it may block (e.g. for a broadcast round).
+pub type Rediscover = Arc<dyn Fn(&MixerInfo, SocketAddr) -> Option<SocketAddr> + Send + Sync>;
+
+/// Default [`Rediscover`]: broadcast `/xinfo` (and probe the last address) and take the mixer with
+/// the same name and model. Unnamed mixers are not matched, as they cannot be told apart.
+pub(crate) fn broadcast_rediscover() -> Rediscover {
+    Arc::new(|info: &MixerInfo, last: SocketAddr| {
+        if info.name.is_empty() {
+            return None;
+        }
+        crate::discover(&[last.ip()], Duration::from_millis(800))
+            .into_iter()
+            .find(|(_, i)| i.name == info.name && i.model == info.model)
+            .map(|(a, _)| a)
+    })
+}
+
+/// Pause before restarting after a crash or a failed socket bind.
+const RESTART_DELAY: Duration = Duration::from_secs(1);
 
 /// Tunables (overridable in tests).
 #[derive(Debug, Clone)]
@@ -29,6 +58,8 @@ pub struct Timing {
     pub sync_retry: Duration,
     /// Max queries in flight during sync.
     pub sync_window: usize,
+    /// While the mixer stays silent: reopen the socket and search for it again this often.
+    pub rediscover_every: Duration,
 }
 
 impl Default for Timing {
@@ -40,6 +71,7 @@ impl Default for Timing {
             hello_every: Duration::from_secs(1),
             sync_retry: Duration::from_millis(250),
             sync_window: 24,
+            rediscover_every: Duration::from_secs(5),
         }
     }
 }
@@ -61,23 +93,63 @@ struct Conn {
     sync_waiting: HashMap<Param, (Instant, u32)>,
     sync_total: usize,
     rta_wanted: bool,
+    rediscover: Rediscover,
+    /// Last socket reopen / search while the mixer is silent.
+    last_recover: Option<Instant>,
+    /// A search running on a helper thread.
+    searching: Option<Receiver<Option<SocketAddr>>>,
 }
 
-pub(crate) fn run(to: SocketAddr, shared: Arc<Shared>, rx: Receiver<Cmd>, timing: Timing) {
-    let sock = match UdpSocket::bind("0.0.0.0:0") {
-        Ok(s) => s,
+enum Exit {
+    Shutdown,
+    Restart,
+}
+
+/// Network thread body: runs the connection, restarting it after a panic or a failed bind.
+pub(crate) fn run(shared: Arc<Shared>, rx: Receiver<Cmd>, timing: Timing, rediscover: Rediscover) {
+    loop {
+        let once = catch_unwind(AssertUnwindSafe(|| run_once(&shared, &rx, &timing, &rediscover)));
+        match once {
+            Ok(Exit::Shutdown) => return,
+            Ok(Exit::Restart) => {}
+            Err(_) => {
+                tracing::error!("network thread crashed; restarting");
+                let was_connected = crate::read(&shared.state).info.is_some();
+                *lock(&shared.status) = if was_connected { Status::Lost } else { Status::Connecting };
+                shared.repaint();
+            }
+        }
+        // Commands arriving during the pause are dropped; a full sync follows the reconnect.
+        match rx.recv_timeout(RESTART_DELAY) {
+            Ok(Cmd::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
+            _ => {}
+        }
+    }
+}
+
+fn bind() -> Option<UdpSocket> {
+    match UdpSocket::bind("0.0.0.0:0") {
+        Ok(s) => {
+            let _ = s.set_read_timeout(Some(Duration::from_millis(5)));
+            Some(s)
+        }
         Err(e) => {
             tracing::error!("bind failed: {e}");
-            return;
+            None
         }
-    };
-    let _ = sock.set_read_timeout(Some(Duration::from_millis(5)));
+    }
+}
+
+fn run_once(shared: &Arc<Shared>, rx: &Receiver<Cmd>, timing: &Timing, rediscover: &Rediscover) -> Exit {
+    let Some(sock) = bind() else { return Exit::Restart };
+    let to = *lock(&shared.addr);
+    let shared = shared.clone();
     let now = Instant::now();
     let mut c = Conn {
         sock,
         to,
         shared,
-        timing,
+        timing: timing.clone(),
         connected: false,
         last_rx: now,
         last_hello: None,
@@ -88,8 +160,14 @@ pub(crate) fn run(to: SocketAddr, shared: Arc<Shared>, rx: Receiver<Cmd>, timing
         sync_waiting: HashMap::new(),
         sync_total: 0,
         rta_wanted: false,
+        rediscover: rediscover.clone(),
+        last_recover: None,
+        searching: None,
     };
-    c.set_status(Status::Connecting);
+    // After a restart, keep showing "lost" rather than a fresh "connecting".
+    if crate::read(&c.shared.state).info.is_none() {
+        c.set_status(Status::Connecting);
+    }
     let mut buf = vec![0u8; 8192];
     loop {
         loop {
@@ -103,7 +181,9 @@ pub(crate) fn run(to: SocketAddr, shared: Arc<Shared>, rx: Receiver<Cmd>, timing
                 }
                 Ok(Cmd::Resync) => c.start_sync(),
                 Ok(Cmd::Rta(on)) => c.set_rta(on),
-                Ok(Cmd::Shutdown) | Err(TryRecvError::Disconnected) => return,
+                Ok(Cmd::Shutdown) | Err(TryRecvError::Disconnected) => return Exit::Shutdown,
+                #[cfg(test)]
+                Ok(Cmd::Crash) => panic!("test crash"),
                 Err(TryRecvError::Empty) => break,
             }
         }
@@ -137,14 +217,14 @@ impl Conn {
                 self.subscribe("4");
             }
         } else {
-            let mut mt = self.shared.meters.lock().unwrap();
+            let mut mt = lock(&self.shared.meters);
             mt.rta.clear();
             mt.rta_updated = None;
         }
     }
 
     fn set_status(&self, s: Status) {
-        *self.shared.status.lock().unwrap() = s;
+        *lock(&self.shared.status) = s;
         self.shared.repaint();
     }
 
@@ -166,9 +246,10 @@ impl Conn {
                 };
                 let info = MixerInfo { ip: s(0), name: s(1), model: s(2), firmware: s(3) };
                 tracing::info!("connected to {} ({} fw {})", info.name, info.model, info.firmware);
-                self.shared.state.write().unwrap().info = Some(info);
+                write(&self.shared.state).info = Some(info);
                 self.connected = true;
                 self.last_keepalive = None;
+                self.searching = None; // a search still running is moot now
                 self.start_sync();
             }
             return;
@@ -179,7 +260,7 @@ impl Conn {
                     // Ignore stragglers after the RTA was switched off.
                     if self.rta_wanted {
                         if let Some(vals) = meters::parse_rta(b) {
-                            let mut mt = self.shared.meters.lock().unwrap();
+                            let mut mt = lock(&self.shared.meters);
                             mt.rta = vals;
                             mt.rta_updated = Some(Instant::now());
                             drop(mt);
@@ -187,7 +268,7 @@ impl Conn {
                         }
                     }
                 } else if let Some(vals) = meters::parse(b) {
-                    let mut mt = self.shared.meters.lock().unwrap();
+                    let mut mt = lock(&self.shared.meters);
                     match n {
                         "1" => mt.m1 = vals,
                         "2" => mt.m2 = vals,
@@ -204,7 +285,7 @@ impl Conn {
             let was_waiting = self.sync_waiting.remove(&p).is_some();
             // Don't let a stale reply overwrite a local change still queued for sending.
             if !self.pending.contains_key(&p) {
-                self.shared.state.write().unwrap().values.insert(p, v);
+                write(&self.shared.state).values.insert(p, v);
                 self.shared.bump();
             }
             if was_waiting {
@@ -230,6 +311,7 @@ impl Conn {
     fn tick(&mut self) {
         let now = Instant::now();
         if !self.connected {
+            self.recover(now);
             if self.last_hello.is_none_or(|t| now - t >= self.timing.hello_every) {
                 self.send(&osc::encode("/xinfo", vec![]));
                 self.last_hello = Some(now);
@@ -241,6 +323,9 @@ impl Conn {
             self.connected = false;
             self.sync_total = 0;
             self.set_status(Status::Lost);
+            self.reopen_socket();
+            self.last_recover = Some(now);
+            self.last_hello = None;
             return;
         }
         if self.last_keepalive.is_none_or(|t| now - t >= self.timing.keepalive) {
@@ -264,6 +349,54 @@ impl Conn {
         }
         if self.sync_total > 0 {
             self.sync_step(now);
+        }
+    }
+
+    /// Replace the socket with a fresh one (the old one may be stuck after sleep or a network change).
+    fn reopen_socket(&mut self) {
+        if let Some(s) = bind() {
+            self.sock = s;
+        }
+    }
+
+    /// While a mixer we were connected to stays silent: every `rediscover_every`, reopen the socket
+    /// and search for the mixer again; if it answers from another address, switch to it.
+    fn recover(&mut self, now: Instant) {
+        if let Some(rx) = &self.searching {
+            match rx.try_recv() {
+                Ok(found) => {
+                    self.searching = None;
+                    if let Some(a) = found.filter(|a| *a != self.to) {
+                        tracing::info!("mixer found again at {a} (was {}); switching", self.to);
+                        self.to = a;
+                        *lock(&self.shared.addr) = a;
+                        self.last_hello = None;
+                        self.shared.repaint();
+                    }
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => self.searching = None,
+            }
+            return;
+        }
+        let Some(info) = crate::read(&self.shared.state).info.clone() else {
+            return; // never connected: the address was picked explicitly, nothing to match against
+        };
+        if self.last_recover.is_some_and(|t| now - t < self.timing.rediscover_every) {
+            return;
+        }
+        self.last_recover = Some(now);
+        self.reopen_socket();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let find = self.rediscover.clone();
+        let last = self.to;
+        let spawned = std::thread::Builder::new()
+            .name("xair-rediscover".into())
+            .spawn(move || {
+                let _ = tx.send(find(&info, last));
+            });
+        if spawned.is_ok() {
+            self.searching = Some(rx);
         }
     }
 
