@@ -22,6 +22,8 @@ pub struct Env<'a> {
     /// The bus of a bus-bound bank: the level controls then act on sends to it.
     pub level_bus: Option<SendTo>,
     pub safe_mode: bool,
+    /// Threshold the safety limiter is armed with.
+    pub limiter_thr_db: f32,
     pub now: Instant,
 }
 
@@ -58,6 +60,10 @@ pub struct Console {
     recall_at: Option<Instant>,
     presets: Vec<String>,
     preset_dir: PathBuf,
+    /// Main compressor settings the safety limiter replaced, restored on disarm.
+    limiter_saved: Option<crate::ab::Snapshot>,
+    /// Arming waits for the Safe-mode prompt.
+    pending_limiter: bool,
 }
 
 impl Console {
@@ -72,6 +78,8 @@ impl Console {
             recall_at: None,
             presets: crate::presets::list(&preset_dir),
             preset_dir,
+            limiter_saved: None,
+            pending_limiter: false,
         }
     }
 
@@ -113,6 +121,19 @@ impl Console {
         self.preset_undo.as_ref().is_some_and(|u| u.strips.contains(&self.selected))
     }
 
+    /// Disarming will put back the compressor settings the limiter replaced.
+    pub fn limiter_restorable(&self) -> bool {
+        self.limiter_saved.is_some()
+    }
+
+    pub fn pending_limiter(&self) -> bool {
+        self.pending_limiter
+    }
+
+    pub fn cancel_pending_limiter(&mut self) {
+        self.pending_limiter = false;
+    }
+
     /// Within the settling window after a scene recall.
     pub fn resyncing(&self, now: Instant) -> bool {
         self.recall_at.is_some_and(|t| now.duration_since(t) < RESYNC)
@@ -123,6 +144,8 @@ impl Console {
         self.history.clear();
         self.ab.clear();
         self.preset_undo = None;
+        self.limiter_saved = None;
+        self.pending_limiter = false;
     }
 
     pub fn apply(&mut self, m: &Mixer, env: &Env, actions: impl IntoIterator<Item = Action>) -> Outcome {
@@ -142,6 +165,7 @@ impl Console {
         match a {
             Action::Set(p, v) => {
                 invalidate_preset_undo(&mut self.preset_undo, p);
+                self.invalidate_limiter(p);
                 put(m, &mut self.history, p, v, env.now)
             }
             Action::Select(s) => {
@@ -238,6 +262,7 @@ impl Console {
                 // undoing single values would desync the active slot.
                 for (p, v) in writes {
                     invalidate_preset_undo(&mut self.preset_undo, p);
+                    self.invalidate_limiter(p);
                     m.set(p, v);
                 }
             }
@@ -292,6 +317,13 @@ impl Console {
                 };
                 say(out, msg);
             }
+            Action::LimiterArm => self.arm_limiter(m, env, false, out),
+            Action::LimiterArmConfirmed => {
+                if std::mem::take(&mut self.pending_limiter) {
+                    self.arm_limiter(m, env, true, out);
+                }
+            }
+            Action::LimiterDisarm => self.disarm_limiter(m, env, out),
             // Window and bank navigation belongs to the app.
             Action::SelectBank(_)
             | Action::BankStep(_)
@@ -344,10 +376,66 @@ impl Console {
         };
         // Direct writes (not `put`): one "Undo preset" instead of ~50 history steps.
         for (p, v) in &pl.writes {
+            self.invalidate_limiter(*p);
             m.set(*p, v.clone());
         }
         self.preset_undo = Some(PresetUndo { strips: std::iter::once(s).chain(partner).collect(), old });
         Some(format!("Loaded \"{name}\" onto {target}: {} applied, {} skipped", pl.writes.len(), pl.skipped))
+    }
+}
+
+impl Console {
+    /// Changing the limiter's shape by hand makes the saved settings stale: restoring them later
+    /// would throw away that edit.
+    fn invalidate_limiter(&mut self, p: Param) {
+        if crate::limiter::owns_shape(p) {
+            self.limiter_saved = None;
+        }
+    }
+
+    fn arm_limiter(&mut self, m: &Mixer, env: &Env, confirmed: bool, out: &mut Outcome) {
+        let (armed, saved) = {
+            let st = m.state();
+            let armed = crate::limiter::is_armed(|p| st.get(p).cloned());
+            (armed, proc_snapshot(&st, [StripId::Main], &crate::limiter::params()))
+        };
+        if armed {
+            return say(out, "Safety limiter is already on".into());
+        }
+        let Some(saved) = saved else {
+            return say(out, "Safety limiter: mixer still syncing".into());
+        };
+        if env.safe_mode && !confirmed {
+            self.pending_limiter = true;
+            return;
+        }
+        // Direct writes, not history: disarming is the undo, and it restores all of them at once.
+        for (p, v) in crate::limiter::plan(env.limiter_thr_db) {
+            m.set(p, v);
+        }
+        self.limiter_saved = Some(saved);
+        let thr = env.limiter_thr_db.clamp(*crate::limiter::THR_RANGE.start(), *crate::limiter::THR_RANGE.end());
+        say(out, format!("Safety limiter on: main LR, threshold {thr:.0} dB"));
+    }
+
+    fn disarm_limiter(&mut self, m: &Mixer, env: &Env, out: &mut Outcome) {
+        let armed = crate::limiter::is_armed(|p| m.state().get(p).cloned());
+        let msg = match (self.limiter_saved.take(), armed) {
+            (Some(saved), true) => {
+                for (p, v) in saved {
+                    m.set(p, v);
+                }
+                "Safety limiter off: main compressor restored"
+            }
+            (Some(_), false) => "Main compressor was changed since the limiter went on; left as it is",
+            (None, true) => {
+                // Armed by a scene, another client or an earlier session: nothing saved to restore.
+                put(m, &mut self.history, Param::Proc(StripId::Main, Proc::DynOn), Value::Int(0), env.now);
+                "Safety limiter off: main compressor switched off (earlier settings unknown)"
+            }
+            (None, false) => "Safety limiter is not on",
+        };
+        say(out, msg.into());
     }
 }
 
@@ -434,7 +522,13 @@ mod tests {
 
         fn run(&mut self, actions: Vec<Action>) -> Outcome {
             let strips = [CH1, StripId::Ch(2), StripId::Ch(3)];
-            let env = Env { bank_strips: &strips, level_bus: None, safe_mode: self.safe, now: self.now };
+            let env = Env {
+                bank_strips: &strips,
+                level_bus: None,
+                safe_mode: self.safe,
+                limiter_thr_db: crate::limiter::DEFAULT_THR_DB,
+                now: self.now,
+            };
             self.console.apply(&self.mixer, &env, actions)
         }
 
@@ -659,5 +753,68 @@ mod tests {
         r.run(vec![Action::Undo]);
         assert_eq!(r.fader(CH1), start, "second undo reverts the earlier Set");
         assert_eq!(r.run(vec![Action::Undo]).flash.as_deref(), Some("Nothing to undo"));
+    }
+
+    #[test]
+    fn limiter_arms_and_disarm_restores() {
+        let mut r = Rig::new();
+        let main = |p| Param::Proc(StripId::Main, p);
+        r.run(vec![Action::Set(main(Proc::DynRatio), Value::Int(3))]);
+        let armed = |r: &Rig| crate::limiter::is_armed(|p| r.mixer.state().get(p).cloned());
+        assert!(!armed(&r));
+        let out = r.run(vec![Action::LimiterArm]);
+        assert_eq!(out.flash.as_deref(), Some("Safety limiter on: main LR, threshold -3 dB"));
+        assert!(armed(&r) && r.console.limiter_restorable());
+        assert_eq!(r.run(vec![Action::LimiterArm]).flash.as_deref(), Some("Safety limiter is already on"));
+        // A threshold trim keeps it armed and restorable.
+        r.run(vec![Action::Set(main(Proc::DynThr), Value::Float(0.9))]);
+        assert!(armed(&r) && r.console.limiter_restorable());
+        let out = r.run(vec![Action::LimiterDisarm]);
+        assert_eq!(out.flash.as_deref(), Some("Safety limiter off: main compressor restored"));
+        assert_eq!(r.mixer.state().get(main(Proc::DynRatio)), Some(&Value::Int(3)));
+        assert!(!armed(&r) && !r.console.limiter_restorable());
+    }
+
+    #[test]
+    fn limiter_shape_edit_drops_the_restore() {
+        let mut r = Rig::new();
+        r.run(vec![Action::LimiterArm]);
+        r.run(vec![Action::Set(Param::Proc(StripId::Main, Proc::DynRatio), Value::Int(5))]);
+        assert!(!r.console.limiter_restorable());
+        let out = r.run(vec![Action::LimiterDisarm]);
+        assert_eq!(out.flash.as_deref(), Some("Safety limiter is not on"));
+        assert_eq!(r.mixer.state().get(Param::Proc(StripId::Main, Proc::DynRatio)), Some(&Value::Int(5)));
+    }
+
+    #[test]
+    fn limiter_armed_elsewhere_is_switched_off_undoably() {
+        let mut r = Rig::new();
+        r.run(vec![Action::LimiterArm]);
+        r.run(vec![Action::RecallScene(1)]); // forgets the saved settings, like a scene that has the limiter
+        assert!(!r.console.limiter_restorable());
+        let on = Param::Proc(StripId::Main, Proc::DynOn);
+        let out = r.run(vec![Action::LimiterDisarm]);
+        assert_eq!(out.flash.as_deref(), Some("Safety limiter off: main compressor switched off (earlier settings unknown)"));
+        assert_eq!(r.mixer.state().get(on), Some(&Value::Int(0)));
+        r.run(vec![Action::Undo]);
+        assert_eq!(r.mixer.state().get(on), Some(&Value::Int(1)));
+    }
+
+    #[test]
+    fn limiter_asks_in_safe_mode_and_is_refused_when_locked() {
+        let mut r = Rig::new();
+        let armed = |r: &Rig| crate::limiter::is_armed(|p| r.mixer.state().get(p).cloned());
+        r.safe = true;
+        let out = r.run(vec![Action::LimiterArm]);
+        assert!(out.flash.is_none() && r.console.pending_limiter() && !armed(&r));
+        r.console.cancel_pending_limiter();
+        r.run(vec![Action::LimiterArmConfirmed]);
+        assert!(!armed(&r), "a confirmation without a prompt does nothing");
+        r.run(vec![Action::LimiterArm, Action::LimiterArmConfirmed]);
+        assert!(armed(&r) && !r.console.pending_limiter());
+        r.run(vec![Action::ToggleLock]);
+        let out = r.run(vec![Action::LimiterDisarm]);
+        assert_eq!(out.flash.as_deref(), Some("Locked — Ctrl/Cmd+L to unlock"));
+        assert!(armed(&r));
     }
 }

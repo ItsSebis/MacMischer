@@ -22,6 +22,8 @@ pub struct Prefs {
     /// Closing the window quits even while the web remote is on (default: keep running in the
     /// menu bar / tray so the remote keeps serving).
     pub quit_on_close: bool,
+    /// Safety limiter threshold in dB (None: the default, -3 dB).
+    pub limiter_thr_db: Option<f32>,
     /// MIDI input: enabled, device and bindings (not part of the show file).
     #[serde(deserialize_with = "crate::midi::lenient_prefs")]
     pub midi: crate::midi::MidiPrefs,
@@ -29,6 +31,14 @@ pub struct Prefs {
     pub background: crate::background::BackgroundPrefs,
     /// Launch update check and the skipped Release.
     pub updates: crate::updater::UpdatePrefs,
+}
+
+impl Prefs {
+    /// Safety limiter threshold, clamped to the offered range.
+    pub fn limiter_thr(&self) -> f32 {
+        let r = crate::limiter::THR_RANGE;
+        self.limiter_thr_db.unwrap_or(crate::limiter::DEFAULT_THR_DB).clamp(*r.start(), *r.end())
+    }
 }
 
 /// Layout sizes the user chose by dragging panel edges.
