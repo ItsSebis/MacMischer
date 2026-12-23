@@ -23,24 +23,28 @@ struct ServerListView: View {
                 case .browsing:
                     EmptyView()
                 }
+                let known = model.servers.filter(\.known)
+                let found = model.servers.filter { !$0.known }
+                if !known.isEmpty {
+                    Section("Known") {
+                        ForEach(known) { e in
+                            row(e)
+                                .swipeActions {
+                                    Button("Forget", role: .destructive) { model.forget(e.id) }
+                                }
+                        }
+                    }
+                }
                 Section {
-                    if model.servers.allSatisfy({ !$0.online }) && model.browseState == .browsing {
+                    ForEach(found) { e in row(e) }
+                    if found.isEmpty && model.browseState == .browsing {
                         HStack(spacing: 12) {
                             ProgressView()
-                            Text(model.scanning ? "Scanning the network…" : "Looking for MacMischer…").foregroundStyle(.secondary)
+                            Text(searching(othersOnly: !known.isEmpty)).foregroundStyle(.secondary)
                         }
                     }
-                    ForEach(model.servers) { e in
-                        Button { model.connect(e.server) } label: {
-                            ServerRow(entry: e, busy: model.phase == .connecting(e.server))
-                        }
-                        .disabled(model.phase != .idle)
-                        .swipeActions {
-                            if e.known {
-                                Button("Forget", role: .destructive) { model.forget(e.id) }
-                            }
-                        }
-                    }
+                } header: {
+                    Text("On this network")
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         if let note = model.scanNote { Text(note) }
@@ -60,6 +64,18 @@ struct ServerListView: View {
                 }
             }
         }
+    }
+
+    private func row(_ e: ServerEntry) -> some View {
+        Button { model.connect(e.server) } label: {
+            ServerRow(entry: e, busy: model.phase == .connecting(e.server))
+        }
+        .disabled(model.phase != .idle)
+    }
+
+    private func searching(othersOnly: Bool) -> String {
+        if model.scanning { return "Scanning the network…" }
+        return othersOnly ? "Looking for others…" : "Looking for MacMischer…"
     }
 }
 
