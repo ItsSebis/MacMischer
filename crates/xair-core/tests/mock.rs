@@ -1,7 +1,9 @@
 //! xair-core against the in-process mock mixer.
 
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use xair_core::{Mixer, Status, Timing};
+use xair_core::{Mixer, MixerInfo, Rediscover, Status, Timing};
 use xair_mock::MockMixer;
 use xair_proto::{Param, StripId, Value};
 
@@ -20,6 +22,7 @@ fn fast() -> Timing {
     Timing {
         lost_after: Duration::from_millis(500),
         hello_every: Duration::from_millis(100),
+        rediscover_every: Duration::from_millis(200),
         ..Timing::default()
     }
 }
@@ -105,10 +108,7 @@ fn rta_only_while_wanted() {
     assert!(mock.meter_subscribes(4) > 0);
     assert!(mixer.meters().rta_updated.is_some());
     mixer.set_rta_wanted(false);
-    assert!(mixer.meters().rta.is_empty() || {
-        std::thread::sleep(Duration::from_millis(100));
-        mixer.meters().rta.is_empty()
-    });
+    wait_for("rta cleared", 2, || mixer.meters().rta.is_empty());
     std::thread::sleep(Duration::from_millis(300));
     assert!(mixer.meters().rta.is_empty(), "stragglers ignored after off");
 }
@@ -149,4 +149,63 @@ fn rta_source_is_read_and_changes_the_spectrum() {
     mixer.set(Param::RtaSource, Value::Int(xair_proto::meters::RTA_SOURCE_LR));
     wait_for("source sent", 2, || mock.get("/-stat/rta/source") == Some(Value::Int(31)));
     wait_for("fresh spectrum", 3, || mixer.meters().rta_updated.is_some_and(|t| t.elapsed() < Duration::from_millis(300)));
+}
+
+#[test]
+fn reopens_the_socket_after_an_outage() {
+    let mock = MockMixer::start();
+    let mixer = Mixer::connect_with(mock.addr(), fast());
+    wait_for("connected", 5, || mixer.status() == Status::Connected);
+    // A slow runner may already have reconnected once; only sockets new after the outage count.
+    let before = mock.hello_sources();
+    mock.set_offline(true);
+    wait_for("lost", 3, || mixer.status() == Status::Lost);
+    mock.set_offline(false);
+    wait_for("reconnected", 5, || mixer.status() == Status::Connected);
+    let after = mock.hello_sources();
+    assert!(after.iter().any(|a| !before.contains(a)), "reconnect came from an old socket: {after:?}");
+}
+
+#[test]
+fn follows_the_mixer_to_a_new_address() {
+    let old = MockMixer::start();
+    let now_at: Arc<Mutex<Option<SocketAddr>>> = Arc::default();
+    let seen: Arc<Mutex<Option<String>>> = Arc::default();
+    let rediscover: Rediscover = {
+        let (now_at, seen) = (now_at.clone(), seen.clone());
+        Arc::new(move |info: &MixerInfo, _last| {
+            *seen.lock().unwrap() = Some(info.name.clone());
+            *now_at.lock().unwrap()
+        })
+    };
+    let mixer = Mixer::connect_opts(old.addr(), fast(), rediscover);
+    wait_for("connected", 5, || mixer.status() == Status::Connected);
+    old.set_offline(true);
+    wait_for("lost", 3, || mixer.status() == Status::Lost);
+    let new = MockMixer::start();
+    *now_at.lock().unwrap() = Some(new.addr());
+    wait_for("moved", 5, || mixer.addr() == new.addr());
+    wait_for("reconnected", 5, || mixer.status() == Status::Connected);
+    assert_eq!(seen.lock().unwrap().as_deref(), Some("MOCK-XR18"));
+    let p = Param::Fader(StripId::Ch(7));
+    mixer.set(p, Value::Float(0.3));
+    wait_for("set reaches the new address", 5, || new.get(&p.path()) == Some(Value::Float(0.3)));
+}
+
+#[test]
+fn no_search_before_the_first_connect() {
+    let mock = MockMixer::start();
+    mock.set_offline(true);
+    let called = Arc::new(Mutex::new(false));
+    let rediscover: Rediscover = {
+        let called = called.clone();
+        Arc::new(move |_: &MixerInfo, _| {
+            *called.lock().unwrap() = true;
+            None
+        })
+    };
+    let mixer = Mixer::connect_opts(mock.addr(), fast(), rediscover);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(mixer.status(), Status::Connecting);
+    assert!(!*called.lock().unwrap(), "an explicitly chosen address is not second-guessed");
 }

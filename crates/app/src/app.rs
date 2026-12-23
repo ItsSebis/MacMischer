@@ -34,6 +34,8 @@ pub struct App {
     /// A deliberate quit is under way (tray Quit, updater handover): close requests must not hide.
     quitting: bool,
     conn: Conn,
+    /// Address stored as `last_mixer` for the current connection (None: not remembered, e.g. mock).
+    remembered_addr: Option<SocketAddr>,
     _mock: Option<xair_mock::MockMixer>,
     session: Session,
     console: Console,
@@ -74,6 +76,7 @@ impl App {
             quitting: false,
             ctx: ctx.clone(),
             conn: Conn::Finding(Finder::new(remembered, true)),
+            remembered_addr: None,
             _mock: None,
             session,
             console: Console::new(crate::presets::dir()),
@@ -159,15 +162,30 @@ impl App {
 
     /// `remember` = store as last mixer in the preferences.
     fn connect_to(&mut self, addr: SocketAddr, remember: bool) {
+        self.remembered_addr = None;
         if remember {
-            self.session.prefs.last_mixer = Some(addr.to_string());
-            self.session.prefs.save();
+            self.remember_mixer(addr);
         }
         let mixer = Arc::new(Mixer::connect(addr));
         self.remote.set_mixer(Some(mixer.clone()));
         let ctx = self.ctx.clone();
         mixer.set_repaint(move || ctx.request_repaint());
         self.conn = Conn::Mixer(mixer);
+    }
+
+    fn remember_mixer(&mut self, addr: SocketAddr) {
+        self.session.prefs.last_mixer = Some(addr.to_string());
+        self.session.prefs.save();
+        self.remembered_addr = Some(addr);
+    }
+
+    /// The connection follows the mixer to a new IP after an outage; remember that one instead.
+    fn follow_moved_mixer(&mut self) {
+        let Conn::Mixer(m) = &self.conn else { return };
+        let now = m.addr();
+        if self.remembered_addr.is_some_and(|a| a != now) {
+            self.remember_mixer(now);
+        }
     }
 
     fn current_bank(&self) -> &Bank {
@@ -544,6 +562,7 @@ impl eframe::App for App {
             }
             return;
         }
+        self.follow_moved_mixer();
         let ctx = ui.ctx().clone();
         let mut actions = Vec::new();
         self.keyboard(&ctx, &mut actions);
