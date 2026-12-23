@@ -5,7 +5,7 @@ with no address to type or remember. It is a second client of the existing web r
 server, same port, same WebSocket protocol (docs/REMOTE.md), same pages, PINs and caps. The web
 remote and its home-screen PWA stay fully supported and unchanged.
 
-Status: plan only, nothing built.
+Status: I0 (desktop announcement, `/api/info`, `hello` with `v`/`id`) is in PR #16; the app is not started.
 
 ## Goals and non-goals
 
@@ -27,7 +27,7 @@ Non-goals (for now):
 ```text
 iPhone app                                   Laptop: MacMischer
 ┌──────────────────────────┐                 ┌──────────────────────────────┐
-│ Discovery                │  Bonjour browse │ xair-remote server (:8019)   │
+│ Discovery                │  Bonjour browse │ xair-remote server (:8018)   │
 │  BonjourBrowser ─────────┼────────────────▶│  announces _macmischer._tcp  │
 │  SubnetScanner (fallback)┼── GET /api/info▶│  GET /api/info               │
 │  KnownServers (by id)    │                 │                              │
@@ -48,7 +48,7 @@ All of these live in `crates/xair-remote`. The remote's on/off and port settings
 
 - Service type `_macmischer._tcp`. The instance name is the computer's name ("Sebis MacBook"),
   made unique by the discovery protocol if two collide.
-- Port: the remote's port (8019 by default).
+- Port: the remote's port (8018 by default; the `serve_mock` example uses 8019).
 - TXT record:
 
   | Key | Value |
@@ -129,7 +129,7 @@ ios/MacMischerRemoteTests/   message fixtures, model, throttle, scanner address 
    network" button.
    - Take the phone's Wi-Fi IPv4 address and netmask (`getifaddrs`). Only scan a /24 or smaller;
      on larger networks just scan the phone's own /24, and say so.
-   - Probe `GET http://<ip>:8019/api/info` with a 400 ms timeout, 32 at a time. That's about 2 s
+   - Probe `GET http://<ip>:8018/api/info` (the default port) with a 400 ms timeout, 32 at a time. That's about 2 s
      for a /24.
    - Also try the ports remembered for known servers.
 3. **Known servers:** saved by `id` with their name and last addresses. A known server goes to the
