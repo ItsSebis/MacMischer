@@ -89,6 +89,33 @@ struct PeakHold {
     func shown(now: Date) -> Double { now.timeIntervalSince(at) > Self.hold ? 0 : peak }
 }
 
+/// Smooth meter motion between updates (the server sends ~10 a second): a rise glides to the new
+/// value over about one update interval, a fall eases down at a steady rate. A little behind the
+/// signal, but no visible steps. Peak hold keeps using the raw values.
+struct MeterGlide: Equatable {
+    static let attack: TimeInterval = 0.1
+    static let release: Double = 36 // dB per second
+    static let floor: Double = -90
+
+    private(set) var from: Double = Self.floor
+    private(set) var to: Double = Self.floor
+    private(set) var start: Date = .distantPast
+
+    /// The level to draw at `now`.
+    func value(at now: Date) -> Double {
+        let t = max(0, now.timeIntervalSince(start))
+        if to >= from { return from + (to - from) * min(1, t / Self.attack) }
+        return max(to, from - Self.release * t)
+    }
+
+    /// A new value arrived: glide from wherever the bar is now.
+    mutating func feed(_ db: Double, now: Date) {
+        from = value(at: now)
+        to = db
+        start = now
+    }
+}
+
 /// Meter colour band, as on the web page.
 enum MeterLevel: Equatable {
     case normal, high, clip

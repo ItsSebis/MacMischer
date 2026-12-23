@@ -111,6 +111,7 @@ extension AppModel {
     func feedMeters(_ m: [String: Double], now: Date = .now) {
         for (id, db) in m {
             peaks[id, default: PeakHold()].feed(db, now: now)
+            glides[id, default: MeterGlide()].feed(db, now: now)
         }
         meters = m
     }

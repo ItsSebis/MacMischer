@@ -37,6 +37,8 @@ final class AppModel {
     private(set) var page: Page?
     var pageState: PageState?
     var meters: [String: Double] = [:]
+    /// Smoothed meter motion, drawn every frame (see MeterGlide).
+    var glides: [String: MeterGlide] = [:]
     private(set) var known: KnownServers
     // Strip control (AppModel+Strips.swift).
     var local: [String: Double] = [:]
@@ -182,6 +184,7 @@ final class AppModel {
         page = nil
         pageState = nil
         meters = [:]
+        glides = [:]
     }
 
     /// Where to reach a server now: its fresh Bonjour or scan result, else the last address that
@@ -274,6 +277,7 @@ final class AppModel {
         page = nil
         pageState = nil
         meters = [:]
+        glides = [:]
     }
 
     private func fail(_ text: String) {
@@ -284,6 +288,7 @@ final class AppModel {
     /// The link is down: fingers reach nothing, and frozen meters would look like live signal.
     private func clearTouch() {
         meters = [:]
+        glides = [:]
         peaks = [:]
         dragging = []
         settling = [:]
