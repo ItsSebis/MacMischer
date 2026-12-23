@@ -23,6 +23,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.itssebis.macmischer.remote
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_KEY_CFBundleDisplayName: Mixer
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_STYLE: Automatic
     info:
@@ -32,10 +33,14 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        "UISupportedInterfaceOrientations~ipad":
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSLocalNetworkUsageDescription: Finds MacMischer on this network and connects to it.
         NSBonjourServices: [_macmischer._tcp]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+        # Plain ws:// and http:// on the local network only: no encryption to declare for export.
+        ITSAppUsesNonExemptEncryption: false
   MacMischerRemoteTests:
     type: bundle.unit-test
     platform: iOS

@@ -32,6 +32,7 @@ struct ConnectedView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Disconnect") { model.disconnect() }
                 }
+                ToolbarItem(placement: .primaryAction) { SettingsButton() }
             }
             .navigationDestination(for: Int.self) { i in
                 PageView(index: i)

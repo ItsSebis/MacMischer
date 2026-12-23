@@ -200,6 +200,26 @@ final class ReconnectTests: XCTestCase {
         XCTAssertNil(model.startPage)
     }
 
+    func testWithAutoConnectOffThereIsNoJumpToTheLastPage() throws {
+        let d = try XCTUnwrap(UserDefaults(suiteName: "test-\(UUID().uuidString)"))
+        model = AppModel(defaults: d)
+        model.linkHook = { [unowned self] in links.append($0) }
+        model.sendHook = { [unowned self] in sent.append($0) }
+        XCTAssertTrue(d.bool(forKey: Preference.autoConnect), "on by default")
+        connectAndOpen()
+        XCTAssertEqual(model.startPage, 1)
+        d.set(false, forKey: Preference.autoConnect)
+        XCTAssertNil(model.startPage)
+    }
+
+    func testForgetAllClearsServers() {
+        connectAndOpen()
+        XCTAssertFalse(model.known.all.isEmpty)
+        model.forgetAll()
+        XCTAssertTrue(model.known.all.isEmpty)
+        XCTAssertNil(PinStore.get(s.id))
+    }
+
     func testAVanishedBonjourServiceIsTriedAtItsLastAddress() {
         connectAndOpen()
         XCTAssertEqual(model.endpoint(for: s), .hostPort(host: "10.0.0.5", port: 8018))

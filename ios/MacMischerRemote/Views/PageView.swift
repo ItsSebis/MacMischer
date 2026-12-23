@@ -4,6 +4,7 @@ import UIKit
 /// One page: strips side by side (scrolling sideways when they do not fit), with the banner on top.
 struct PageView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(Preference.keepScreenOn) private var keepScreenOn = true
     let index: Int
 
     var body: some View {
@@ -38,12 +39,13 @@ struct PageView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             model.open(page: index)
-            UIApplication.shared.isIdleTimerDisabled = true // a mixer page must not dim mid-song
+            UIApplication.shared.isIdleTimerDisabled = keepScreenOn // a mixer page must not dim mid-song
         }
         .onDisappear {
             model.leavePage()
             UIApplication.shared.isIdleTimerDisabled = false
         }
+        .onChange(of: keepScreenOn) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
     }
 
     @ViewBuilder private func banner(_ page: Page) -> some View {
@@ -125,6 +127,7 @@ struct FaderView: View {
     let id: String
     let name: String
 
+    @AppStorage(Preference.haptics) private var hapticsOn = true
     @State private var start: Double?
     @State private var lastTap: Date = .distantPast
     private let inset: CGFloat = 14
@@ -197,7 +200,7 @@ struct FaderView: View {
                 if now.timeIntervalSince(lastTap) < 0.35 {
                     lastTap = .distantPast
                     model.resetLevel(id)
-                    selection.selectionChanged()
+                    if hapticsOn { selection.selectionChanged() }
                 } else {
                     lastTap = now
                 }
@@ -206,6 +209,7 @@ struct FaderView: View {
 
     /// A light tick when passing 0 dB, a firmer bump on reaching the cap.
     private func haptics(from old: Double, to new: Double) {
+        guard hapticsOn else { return }
         let u = FaderLaw.unity
         if (old < u) != (new < u), model.cap >= u {
             selection.selectionChanged()

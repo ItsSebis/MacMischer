@@ -79,6 +79,7 @@ final class AppModel {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        Preference.register(in: defaults)
         known = KnownServers.load(from: defaults)
     }
 
@@ -103,10 +104,12 @@ final class AppModel {
         }
     }
 
-    /// The page to open right away after connecting: the only one, or the one left open last time.
+    /// The page to open right away after connecting: the only one, or (with "Connect automatically"
+    /// on) the one left open last time.
     var startPage: Int? {
         guard let s = server else { return nil }
         if pages.count == 1 { return 0 }
+        guard defaults.bool(forKey: Preference.autoConnect) else { return nil }
         if let p = known.find(s.id)?.lastPage, pages.indices.contains(p) { return p }
         return nil
     }
@@ -131,6 +134,10 @@ final class AppModel {
         known.forget(id)
         known.save(to: defaults)
         PinStore.delete(id)
+    }
+
+    func forgetAll() {
+        for k in known.all { forget(k.id) }
     }
 
     func send(_ m: ClientMessage) {
@@ -296,7 +303,8 @@ final class AppModel {
         if let name = debugConnect, let s = found.first(where: { $0.name == name }) {
             return connect(s)
         }
-        if autoConnect, let last = known.lastUsed, let s = found.first(where: { $0.id == last.id }) {
+        if autoConnect, defaults.bool(forKey: Preference.autoConnect),
+           let last = known.lastUsed, let s = found.first(where: { $0.id == last.id }) {
             connect(s)
         }
     }
