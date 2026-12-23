@@ -44,9 +44,15 @@ final class AppModel {
 
     func start() {
         guard browser == nil else { return }
+        // Debug hook (like the desktop's MM_SHOW): MM_CONNECT=<server name> connects on sight.
+        let autoConnect = ProcessInfo.processInfo.environment["MM_CONNECT"]
         let b = BonjourBrowser { [weak self] servers, state in
-            self?.servers = servers
-            self?.browseState = state
+            guard let self else { return }
+            self.servers = servers
+            self.browseState = state
+            if let name = autoConnect, phase == .idle, message == nil, let s = servers.first(where: { $0.name == name }) {
+                connect(s)
+            }
         }
         browser = b
         b.start()
@@ -66,7 +72,10 @@ final class AppModel {
         Task { [weak self] in
             do {
                 let (host, port) = try await Resolver.resolve(s.endpoint)
-                guard let self, phase == .connecting(s), let url = RemoteClient.url(host: host, port: port) else { return }
+                guard let self, phase == .connecting(s) else { return }
+                guard let url = RemoteClient.url(host: host, port: port) else {
+                    return fail("Cannot reach \(s.name): unusable address \(host)")
+                }
                 client = RemoteClient(url: url) { [weak self] event in self?.handle(event, from: s) }
             } catch {
                 guard let self, phase == .connecting(s) else { return }

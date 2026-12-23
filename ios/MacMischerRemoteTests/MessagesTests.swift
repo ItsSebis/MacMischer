@@ -62,6 +62,13 @@ final class MessagesTests: XCTestCase {
         XCTAssertEqual(RemoteClient.url(host: "fe80::1", port: 8018)?.absoluteString, "ws://[fe80::1]:8018/ws")
     }
 
+    func testHostTextHasNoInterface() {
+        let v4 = IPv4Address("10.5.7.11%lo0") ?? IPv4Address("10.5.7.11")!
+        XCTAssertEqual(Resolver.text(.ipv4(v4)), "10.5.7.11")
+        XCTAssertEqual(Resolver.text(.ipv6(IPv6Address("fe80::1%en0")!)), "fe80::1")
+        XCTAssertEqual(Resolver.text(.name("mac.local", nil)), "mac.local")
+    }
+
     func testServerFromTXT() {
         let ep = NWEndpoint.service(name: "Sebis MacBook", type: "_macmischer._tcp", domain: "local.", interface: nil)
         let s = Server(endpoint: ep, txt: ["v": "1", "id": "7f3c", "mixer": "SEBIS-XR18", "pin": "1"])

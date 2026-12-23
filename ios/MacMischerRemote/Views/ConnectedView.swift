@@ -28,6 +28,12 @@ struct ConnectedView: View {
             .navigationDestination(for: Int.self) { i in
                 PageView(index: i)
             }
+            .onAppear {
+                // Debug hook: MM_PAGE=<index> opens that page right away.
+                if path.isEmpty, let i = ProcessInfo.processInfo.environment["MM_PAGE"].flatMap(Int.init), model.pages.indices.contains(i) {
+                    path = [i]
+                }
+            }
         }
     }
 }

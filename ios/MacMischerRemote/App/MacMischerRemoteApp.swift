@@ -8,6 +8,7 @@ struct MacMischerRemoteApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
+                .preferredColorScheme(.dark) // like the web remote: dark for dim stages
                 .onAppear { model.start() }
         }
     }

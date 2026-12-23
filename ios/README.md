@@ -4,8 +4,8 @@ A native iPhone app that finds MacMischer on the local network (Bonjour, `_macmi
 controls the pages of its web remote. Plan and milestones: [docs/IOS.md](../docs/IOS.md). The web
 remote and its home-screen PWA keep working as before.
 
-Status: I1. The app finds MacMischer, connects, handles the PIN, lists pages and shows a page's
-strips as text. Faders arrive in I2.
+Status: I2. The app finds MacMischer, connects, handles the PIN, lists pages, and opens a page
+with faders, mutes and meters like the web page. Reconnecting and settings come in I3/I4.
 
 ## Build
 
@@ -21,7 +21,7 @@ Or from the terminal:
 
 ```sh
 xcodebuild -project MacMischerRemote.xcodeproj -scheme MacMischerRemote \
-  -destination 'platform=iOS Simulator,name=iPhone 17' test
+  -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test
 ```
 
 If `xcode-select -p` still shows the Command Line Tools, either run
@@ -37,6 +37,15 @@ cargo run -p xair-remote --example serve_mock   # announces "MacMischer mock" on
 ```
 
 Then run the app in the Simulator: "MacMischer mock" shows up in the list.
+
+Two environment variables skip the taps (Debug and Release alike; they do nothing unless set):
+`MM_CONNECT=<server name>` connects as soon as that server shows up, `MM_PAGE=<index>` then opens
+that page. From the command line:
+
+```sh
+SIMCTL_CHILD_MM_CONNECT="MacMischer mock" SIMCTL_CHILD_MM_PAGE=1 \
+  xcrun simctl launch --terminate-running-process booted io.github.itssebis.macmischer.remote
+```
 
 ## On your iPhone
 

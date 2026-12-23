@@ -141,12 +141,18 @@ enum Resolver {
         }
     }
 
+    /// A host for a URL. Addresses are formatted from their bytes: their description carries the
+    /// interface ("10.5.7.11%lo0"), which is not valid in a URL.
     static func text(_ host: NWEndpoint.Host) -> String? {
         switch host {
-        case .ipv4(let a): return "\(a)"
-        case .ipv6(let a): return "\(a)"
-        case .name(let n, _): return n
-        @unknown default: return nil
+        case .ipv4(let a):
+            return a.rawValue.map(String.init).joined(separator: ".")
+        case .ipv6(let a):
+            return "\(a)".split(separator: "%").first.map(String.init) // link-local zones can't go in a URL
+        case .name(let n, _):
+            return n
+        @unknown default:
+            return nil
         }
     }
 }

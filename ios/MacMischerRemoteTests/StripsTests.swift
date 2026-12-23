@@ -31,7 +31,7 @@ final class ThrottleTests: XCTestCase {
         XCTAssertEqual(t.offer(0.1, now: t0), 0.1)
         XCTAssertNil(t.offer(0.2, now: t0.addingTimeInterval(0.01)))
         XCTAssertNil(t.offer(0.3, now: t0.addingTimeInterval(0.02)))
-        XCTAssertEqual(t.wait(now: t0.addingTimeInterval(0.02)), 1.0 / 30 - 0.02, accuracy: 1e-9)
+        XCTAssertEqual(t.wait(now: t0.addingTimeInterval(0.02)), 1.0 / 30 - 0.02, accuracy: 1e-6) // Date is a Double: ~1e-7 s resolution here
         XCTAssertEqual(t.flush(now: t0.addingTimeInterval(0.034)), 0.3, "only the latest")
         XCTAssertNil(t.flush(now: t0.addingTimeInterval(0.05)))
         XCTAssertEqual(t.offer(0.4, now: t0.addingTimeInterval(0.1)), 0.4)
