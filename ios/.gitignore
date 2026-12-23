@@ -1,0 +1,4 @@
+*.xcodeproj/
+MacMischerRemote/Info.plist
+build/
+DerivedData/
