@@ -22,7 +22,9 @@ jobs:
             name: windows
           - os: ubuntu-22.04
             name: linux
-    runs-on: ${{ matrix.os }}
+    # The macOS build goes to our own Mac when the repo variable MAC_RUNNER is set (see ci.yml):
+    # GitHub's macOS runners were unavailable for hours at a time.
+    runs-on: ${{ matrix.name == 'macos' && vars.MAC_RUNNER != '' && fromJSON(vars.MAC_RUNNER) || matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -50,7 +52,7 @@ jobs:
       - name: Build DMG
         if: matrix.name == 'macos'
         run: |
-          cargo install cargo-bundle --locked
+          command -v cargo-bundle || cargo install cargo-bundle --locked
           tools/macos/build-dmg.sh
 
       # ---- Windows: Inno Setup installer ----
