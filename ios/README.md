@@ -8,7 +8,9 @@ Status: I3. The app finds MacMischer (Bonjour, or a scan of the local /24 when B
 nothing), connects, handles the PIN, and opens pages with faders, mutes and meters like the web
 page. It remembers servers by ID, connects to the last one by itself and goes straight to the page
 left open; when the link drops (network change, Mac asleep, app in the background) it keeps the page
-on screen and reconnects. Settings, icon and TestFlight come in I4.
+on screen and reconnects. I4 adds the icon, settings (screen on, connect automatically, haptics,
+forget servers), a CI job and what a TestFlight upload needs; the upload itself waits for an Apple
+Developer Program membership.
 
 ## Build
 
@@ -51,8 +53,42 @@ SIMCTL_CHILD_MM_CONNECT="MacMischer mock" SIMCTL_CHILD_MM_PAGE=1 \
   xcrun simctl launch --terminate-running-process booted io.github.itssebis.macmischer.remote
 ```
 
+## CI
+
+`.github/workflows/ci.yml` runs the `ios` job (XcodeGen, then `xcodebuild test` on the first
+available iPhone simulator) for every pull request that touches `ios/`.
+
+## Icon
+
+`assets/icon/icon-ios.svg` (the desktop icon's tile, edge to edge) is rendered into the asset
+catalog by `tools/make-icon.sh` (needs `brew install librsvg`). Rerun it after changing the SVG.
+
 ## On your iPhone
 
 Set your team under Signing & Capabilities (target MacMischerRemote), connect the phone, turn on
 Developer Mode on it (Settings → Privacy & Security), and run. With a free Apple ID the install
 expires after 7 days; TestFlight needs the Apple Developer Program.
+
+## TestFlight
+
+Needs the Apple Developer Program (paid, per year). Once enrolled:
+
+1. In [App Store Connect](https://appstoreconnect.apple.com), create the app with the bundle ID
+   `io.github.itssebis.macmischer.remote`.
+2. Set your team under Signing & Capabilities, or `DEVELOPMENT_TEAM` in `project.yml`.
+3. Upload, from Xcode (Product → Archive → Distribute App → TestFlight & App Store) or the terminal:
+
+   ```sh
+   xcodebuild -project MacMischerRemote.xcodeproj -scheme MacMischerRemote \
+     -destination 'generic/platform=iOS' -archivePath build/Mixer.xcarchive archive
+   xcodebuild -exportArchive -archivePath build/Mixer.xcarchive \
+     -exportOptionsPlist ExportOptions.plist -exportPath build/export -allowProvisioningUpdates
+   ```
+
+   The export uploads straight to App Store Connect and numbers the build itself.
+4. In App Store Connect → TestFlight, add yourself as an internal tester; the build shows up in the
+   TestFlight app on the iPhone after Apple's processing (minutes).
+
+The app already declares what an upload asks for: no non-exempt encryption
+(`ITSAppUsesNonExemptEncryption`), a privacy manifest (`PrivacyInfo.xcprivacy`: no tracking, no data
+collected, UserDefaults for its own settings) and the local-network usage text.

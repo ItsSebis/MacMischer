@@ -50,6 +50,7 @@ struct ServerListView: View {
             }
             .navigationTitle("Mixer")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) { SettingsButton() }
                 ToolbarItem(placement: .primaryAction) {
                     Button { model.scan() } label: { Label("Scan network", systemImage: "dot.radiowaves.left.and.right") }
                         .disabled(model.scanning)

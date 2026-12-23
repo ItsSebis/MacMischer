@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- iOS app icon: icon.svg's tile edge to edge (iOS rounds the corners itself, and App Store icons
+       must be square and opaque). The faders are scaled with the tile. Rendered into
+       ios/MacMischerRemote/Assets.xcassets/AppIcon.appiconset by ios/tools/make-icon.sh. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2d33"/>
+      <stop offset="1" stop-color="#16171a"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" fill="url(#tile)"/>
+  <g transform="scale(1.142857) translate(-64 -64)">
+  <!-- tracks -->
+  <g fill="#0e0f11">
+    <rect x="276" y="220" width="40" height="584" rx="20"/>
+    <rect x="492" y="220" width="40" height="584" rx="20"/>
+    <rect x="708" y="220" width="40" height="584" rx="20"/>
+  </g>
+  <!-- level fill below each cap -->
+  <g fill="#4cc2ff" opacity="0.55">
+    <rect x="276" y="560" width="40" height="244" rx="20"/>
+    <rect x="492" y="360" width="40" height="444" rx="20"/>
+    <rect x="708" y="480" width="40" height="324" rx="20"/>
+  </g>
+  <!-- caps -->
+  <g fill="#e6e6e6">
+    <rect x="216" y="516" width="160" height="88" rx="26"/>
+    <rect x="432" y="316" width="160" height="88" rx="26"/>
+    <rect x="648" y="436" width="160" height="88" rx="26"/>
+  </g>
+  <g fill="#4cc2ff">
+    <rect x="236" y="552" width="120" height="16" rx="8"/>
+    <rect x="452" y="352" width="120" height="16" rx="8"/>
+    <rect x="668" y="472" width="120" height="16" rx="8"/>
+  </g>
+  </g>
+</svg>
