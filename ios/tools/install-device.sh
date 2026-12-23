@@ -19,19 +19,25 @@ if [ -z "${TEAM:-}" ]; then
   fi
 fi
 
-DEVICE="${1:-}"
-if [ -z "$DEVICE" ]; then
-  LIST=$(mktemp)
-  xcrun devicectl list devices --quiet --json-output "$LIST" >/dev/null 2>&1 || true
-  DEVICE=$(jq -r '[.result.devices[]? | select(.hardwareProperties.reality == "physical" and .hardwareProperties.platform == "iOS")][0].identifier // empty' "$LIST")
-  rm -f "$LIST"
-  [ -n "$DEVICE" ] || { echo "No iPhone found: connect it by cable (or pair it for Wi-Fi), unlock it and trust this Mac." >&2; exit 1; }
+# Pick the phone: by name, CoreDevice ID or UDID if given, else the first physical iOS device.
+LIST=$(mktemp)
+xcrun devicectl list devices --quiet --json-output "$LIST" >/dev/null 2>&1 || true
+PICK=$(jq -r --arg want "${1:-}" '[.result.devices[]?
+    | select(.hardwareProperties.reality == "physical" and .hardwareProperties.platform == "iOS")
+    | select($want == "" or .deviceProperties.name == $want or .identifier == $want or .hardwareProperties.udid == $want)
+  ][0] // empty | "\(.identifier) \(.hardwareProperties.udid) \(.deviceProperties.developerModeStatus)"' "$LIST")
+rm -f "$LIST"
+[ -n "$PICK" ] || { echo "No iPhone found: connect it by cable (or pair it for Wi-Fi), unlock it and trust this Mac." >&2; exit 1; }
+read -r DEVICE UDID DEVMODE <<< "$PICK"
+if [ "$DEVMODE" != "enabled" ]; then
+  echo "Turn on Developer Mode on the iPhone (Settings → Privacy & Security → Developer Mode), let it restart, then run this again." >&2
+  exit 1
 fi
 
 xcodegen -q
 xcodebuild -project MacMischerRemote.xcodeproj -scheme MacMischerRemote -configuration Release \
-  -destination "generic/platform=iOS" -derivedDataPath build \
-  DEVELOPMENT_TEAM="$TEAM" -allowProvisioningUpdates -quiet build
+  -destination "id=$UDID" -derivedDataPath build \
+  DEVELOPMENT_TEAM="$TEAM" -allowProvisioningUpdates -allowProvisioningDeviceRegistration -quiet build
 APP=build/Build/Products/Release-iphoneos/MacMischerRemote.app
 xcrun devicectl device install app --device "$DEVICE" "$APP"
 echo "Installed. First launch: if iOS says the developer isn't trusted, allow it under Settings → General → VPN & Device Management."
