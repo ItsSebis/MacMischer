@@ -76,4 +76,5 @@ crates/xair-core   network thread: sync, keepalive, coalescing, reconnect, state
 crates/xair-mock   in-process fake XR18 for tests
 crates/app         egui application
 docs/PLAN.md       plan + progress log      docs/PROTOCOL.md  verified protocol notes
+docs/KNOB.md       hardware knob (design)   docs/PROTECTION.md  limiter / ducking / feedback plan
 ```
