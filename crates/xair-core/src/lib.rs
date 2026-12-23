@@ -7,7 +7,7 @@ mod conn;
 mod discover;
 mod state;
 
-pub use conn::Timing;
+pub use conn::{Rediscover, Timing};
 pub use discover::{discover, discover_report, Discovery};
 pub use state::{Meters, MixerInfo, MixerState, Status};
 
@@ -15,11 +15,25 @@ use conn::Cmd;
 use crossbeam_channel::Sender;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::thread::JoinHandle;
 use xair_proto::{Param, Value};
 
+/// Lock helpers that ignore poisoning: a panic in the network thread (which restarts it) must not
+/// take the UI down with it on the next lock.
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+pub(crate) fn read<T>(l: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    l.read().unwrap_or_else(PoisonError::into_inner)
+}
+pub(crate) fn write<T>(l: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    l.write().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub(crate) struct Shared {
+    /// Where the mixer is; changes when it is found again at a new address after an outage.
+    pub addr: Mutex<SocketAddr>,
     pub state: RwLock<MixerState>,
     pub meters: Mutex<Meters>,
     pub status: Mutex<Status>,
@@ -32,7 +46,7 @@ pub(crate) struct Shared {
 
 impl Shared {
     pub fn repaint(&self) {
-        if let Some(f) = self.repaint.lock().unwrap().as_ref() {
+        if let Some(f) = lock(&self.repaint).as_ref() {
             f();
         }
     }
@@ -46,7 +60,6 @@ pub struct Mixer {
     shared: Arc<Shared>,
     tx: Sender<Cmd>,
     thread: Option<JoinHandle<()>>,
-    addr: SocketAddr,
 }
 
 impl Mixer {
@@ -55,7 +68,14 @@ impl Mixer {
     }
 
     pub fn connect_with(addr: SocketAddr, timing: Timing) -> Mixer {
+        Self::connect_opts(addr, timing, conn::broadcast_rediscover())
+    }
+
+    /// Like [`connect_with`](Self::connect_with), with a custom way to find the mixer again after
+    /// it stopped answering (the default broadcasts `/xinfo` and matches name and model).
+    pub fn connect_opts(addr: SocketAddr, timing: Timing, rediscover: Rediscover) -> Mixer {
         let shared = Arc::new(Shared {
+            addr: Mutex::new(addr),
             state: RwLock::new(MixerState::default()),
             meters: Mutex::new(Meters::default()),
             status: Mutex::new(Status::Connecting),
@@ -67,30 +87,31 @@ impl Mixer {
         let sh = shared.clone();
         let thread = std::thread::Builder::new()
             .name("xair-conn".into())
-            .spawn(move || conn::run(addr, sh, rx, timing))
+            .spawn(move || conn::run(sh, rx, timing, rediscover))
             .expect("spawn network thread");
-        Mixer { shared, tx, thread: Some(thread), addr }
+        Mixer { shared, tx, thread: Some(thread) }
     }
 
+    /// The mixer's current address (it can change if the mixer reappears at a new IP).
     pub fn addr(&self) -> SocketAddr {
-        self.addr
+        *lock(&self.shared.addr)
     }
 
     /// Called from the network thread whenever something visible changed.
     pub fn set_repaint(&self, f: impl Fn() + Send + 'static) {
-        *self.shared.repaint.lock().unwrap() = Some(Box::new(f));
+        *lock(&self.shared.repaint) = Some(Box::new(f));
     }
 
     pub fn state(&self) -> RwLockReadGuard<'_, MixerState> {
-        self.shared.state.read().unwrap()
+        read(&self.shared.state)
     }
 
     pub fn meters(&self) -> MutexGuard<'_, Meters> {
-        self.shared.meters.lock().unwrap()
+        lock(&self.shared.meters)
     }
 
     pub fn status(&self) -> Status {
-        *self.shared.status.lock().unwrap()
+        *lock(&self.shared.status)
     }
 
     pub fn version(&self) -> u64 {
@@ -102,7 +123,7 @@ impl Mixer {
     /// linked faders/mutes itself but does not echo the partner change back to us).
     pub fn set(&self, p: Param, v: Value) {
         let mirror = {
-            let mut st = self.shared.state.write().unwrap();
+            let mut st = write(&self.shared.state);
             st.values.insert(p, v.clone());
             let m = p.strip().and_then(|s| st.linked_partner(s)).and_then(|o| p.with_strip(o));
             if let Some(m) = m {
@@ -155,5 +176,52 @@ impl Drop for Mixer {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use xair_mock::MockMixer;
+    use xair_proto::StripId;
+
+    fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            if f() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    #[test]
+    fn network_thread_restarts_after_a_panic() {
+        let mock = MockMixer::start();
+        let timing = Timing { hello_every: Duration::from_millis(100), ..Timing::default() };
+        let mixer = Mixer::connect_with(mock.addr(), timing);
+        wait_for("connected", || mixer.status() == Status::Connected);
+        let _ = mixer.tx.send(Cmd::Crash);
+        wait_for("lost after the crash", || mixer.status() == Status::Lost);
+        wait_for("reconnected", || mixer.status() == Status::Connected);
+        let p = Param::Fader(StripId::Ch(2));
+        mixer.set(p, Value::Float(0.4));
+        wait_for("set sent by the restarted thread", || mock.get(&p.path()) == Some(Value::Float(0.4)));
+    }
+
+    #[test]
+    fn rta_comes_back_after_a_restart() {
+        let mock = MockMixer::start();
+        let timing = Timing { hello_every: Duration::from_millis(100), ..Timing::default() };
+        let mixer = Mixer::connect_with(mock.addr(), timing);
+        wait_for("connected", || mixer.status() == Status::Connected);
+        mixer.set_rta_wanted(true);
+        wait_for("rta", || mixer.meters().rta.len() == 100);
+        let _ = mixer.tx.send(Cmd::Crash);
+        wait_for("lost after the crash", || mixer.status() == Status::Lost);
+        mixer.meters().rta_updated = None;
+        wait_for("rta after the restart", || mixer.meters().rta_updated.is_some());
     }
 }

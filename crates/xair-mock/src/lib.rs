@@ -23,6 +23,8 @@ struct State {
     meters: HashMap<(SocketAddr, u8), Instant>,
     /// Count of `/meters/<bank>` subscribe messages received, per bank.
     sub_counts: HashMap<u8, usize>,
+    /// Distinct client addresses that sent `/xinfo` (answered or not), in first-seen order.
+    hello_from: Vec<SocketAddr>,
 }
 
 struct Shared {
@@ -243,6 +245,12 @@ fn run(shared: Arc<Shared>, sock: UdpSocket) {
         let got = sock.recv_from(&mut buf);
         let offline = shared.offline.load(Ordering::SeqCst);
         if let Ok((n, from)) = got {
+            if decode(&buf[..n]).iter().any(|m| m.addr == "/xinfo") {
+                let mut st = shared.lock();
+                if !st.hello_from.contains(&from) {
+                    st.hello_from.push(from);
+                }
+            }
             if !offline {
                 handle(&shared, &sock, from, &buf[..n]);
             }
@@ -321,6 +329,11 @@ impl MockMixer {
     /// Number of `/meters/<bank>` subscribe messages received so far for `bank`.
     pub fn meter_subscribes(&self, bank: u8) -> usize {
         self.shared.lock().sub_counts.get(&bank).copied().unwrap_or(0)
+    }
+
+    /// Distinct client addresses (IP and port) that sent `/xinfo`, in first-seen order.
+    pub fn hello_sources(&self) -> Vec<SocketAddr> {
+        self.shared.lock().hello_from.clone()
     }
 
     /// Stop answering (simulate power-off) / resume.
