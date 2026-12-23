@@ -243,6 +243,9 @@ fn run(shared: Arc<Shared>, sock: UdpSocket) {
     let mut buf = [0u8; 2048];
     while !shared.stop.load(Ordering::SeqCst) {
         let got = sock.recv_from(&mut buf);
+        if matches!(&got, Err(e) if e.kind() == std::io::ErrorKind::WouldBlock) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let offline = shared.offline.load(Ordering::SeqCst);
         if let Ok((n, from)) = got {
             if decode(&buf[..n]).iter().any(|m| m.addr == "/xinfo") {
@@ -276,7 +279,9 @@ impl MockMixer {
     /// Bind 127.0.0.1:0, spawn the server thread, pre-populate state.
     pub fn start() -> MockMixer {
         let sock = UdpSocket::bind("127.0.0.1:0").expect("bind mock mixer socket");
-        sock.set_read_timeout(Some(Duration::from_millis(5))).expect("set read timeout");
+        // Non-blocking reads, not a read timeout: on Windows a timed-out recv_from now and then
+        // swallows a datagram that arrives just then (#21), which lost one-shot sets in tests.
+        sock.set_nonblocking(true).expect("set nonblocking");
         let addr = sock.local_addr().expect("local addr");
         let mut st = State::default();
         for p in Param::sync_set() {
