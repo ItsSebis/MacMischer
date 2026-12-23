@@ -47,6 +47,8 @@ pub(crate) fn broadcast_rediscover() -> Rediscover {
 
 /// Pause before restarting after a crash or a failed socket bind.
 const RESTART_DELAY: Duration = Duration::from_secs(1);
+/// How long the network thread waits when the socket had nothing to read.
+const IDLE_WAIT: Duration = Duration::from_millis(5);
 
 /// Tunables (overridable in tests).
 #[derive(Debug, Clone)]
@@ -134,7 +136,9 @@ pub(crate) fn run(shared: Arc<Shared>, rx: Receiver<Cmd>, timing: Timing, redisc
 fn bind() -> Option<UdpSocket> {
     match UdpSocket::bind("0.0.0.0:0") {
         Ok(s) => {
-            let _ = s.set_read_timeout(Some(Duration::from_millis(5)));
+            // Non-blocking reads, not a read timeout: on Windows a timed-out recv_from now and
+            // then swallows a datagram that arrives just then (#21).
+            let _ = s.set_nonblocking(true);
             Some(s)
         }
         Err(e) => {
@@ -194,14 +198,17 @@ fn run_once(shared: &Arc<Shared>, rx: &Receiver<Cmd>, timing: &Timing, rediscove
                 Err(TryRecvError::Empty) => break,
             }
         }
-        // Drain socket (first recv blocks up to the read timeout).
+        // Drain the socket; when it was empty, wait a little before the next round.
+        let mut got = false;
         while let Ok((n, _)) = c.sock.recv_from(&mut buf) {
+            got = true;
             for m in osc::decode(&buf[..n]) {
                 c.handle(m);
             }
-            let _ = c.sock.set_nonblocking(true);
         }
-        let _ = c.sock.set_nonblocking(false);
+        if !got {
+            std::thread::sleep(IDLE_WAIT);
+        }
         c.tick();
     }
 }
