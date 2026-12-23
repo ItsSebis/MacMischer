@@ -1,7 +1,9 @@
 import Foundation
 import Network
 
-/// A MacMischer announced on the local network (`_macmischer._tcp`, docs/REMOTE.md).
+/// A MacMischer: announced on the local network (`_macmischer._tcp`, docs/REMOTE.md), found by the
+/// subnet scan, or remembered. Two values are the same server when their `id`s match, whatever
+/// address they carry: a Mac that changed networks is still the same server.
 struct Server: Identifiable, Hashable {
     /// Stable server ID from TXT `id`; the instance name for servers that announce none.
     let id: String
@@ -17,6 +19,17 @@ struct Server: Identifiable, Hashable {
         guard case .service(let name, _, _, _) = endpoint else { return nil }
         self.init(name: name, txt: txt, endpoint: endpoint)
     }
+
+    init(id: String, name: String, mixer: String, pin: Bool, endpoint: NWEndpoint) {
+        self.id = id
+        self.name = name
+        self.mixer = mixer
+        self.pin = pin
+        self.endpoint = endpoint
+    }
+
+    static func == (a: Server, b: Server) -> Bool { a.id == b.id }
+    func hash(into h: inout Hasher) { h.combine(id) }
 
     init(name: String, txt: [String: String], endpoint: NWEndpoint) {
         let id = txt["id"] ?? ""

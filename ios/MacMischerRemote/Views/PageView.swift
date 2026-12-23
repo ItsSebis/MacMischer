@@ -41,13 +41,16 @@ struct PageView: View {
             UIApplication.shared.isIdleTimerDisabled = true // a mixer page must not dim mid-song
         }
         .onDisappear {
-            model.closePage()
+            model.leavePage()
             UIApplication.shared.isIdleTimerDisabled = false
         }
     }
 
     @ViewBuilder private func banner(_ page: Page) -> some View {
-        if !model.controlsEnabled {
+        if model.reconnecting {
+            Label("Reconnecting to \(model.server?.name ?? "MacMischer")…", systemImage: "arrow.triangle.2.circlepath")
+                .bannerStyle(Palette.yellow.opacity(0.8))
+        } else if !model.controlsEnabled {
             Text("Mixer not connected")
                 .bannerStyle(Palette.clip)
         } else if let bus = page.bus {

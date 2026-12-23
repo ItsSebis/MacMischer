@@ -26,7 +26,7 @@ extension AppModel {
     /// The page's cap as raw position (1 = no cap).
     var cap: Double { page?.max ?? 1 }
 
-    var controlsEnabled: Bool { pageState?.connected ?? false }
+    var controlsEnabled: Bool { !reconnecting && (pageState?.connected ?? false) }
 
     func beginDrag(_ id: String) {
         local[id] = level(of: id) ?? 0

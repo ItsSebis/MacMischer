@@ -4,8 +4,11 @@ A native iPhone app that finds MacMischer on the local network (Bonjour, `_macmi
 controls the pages of its web remote. Plan and milestones: [docs/IOS.md](../docs/IOS.md). The web
 remote and its home-screen PWA keep working as before.
 
-Status: I2. The app finds MacMischer, connects, handles the PIN, lists pages, and opens a page
-with faders, mutes and meters like the web page. Reconnecting and settings come in I3/I4.
+Status: I3. The app finds MacMischer (Bonjour, or a scan of the local /24 when Bonjour finds
+nothing), connects, handles the PIN, and opens pages with faders, mutes and meters like the web
+page. It remembers servers by ID, connects to the last one by itself and goes straight to the page
+left open; when the link drops (network change, Mac asleep, app in the background) it keeps the page
+on screen and reconnects. Settings, icon and TestFlight come in I4.
 
 ## Build
 
@@ -38,9 +41,10 @@ cargo run -p xair-remote --example serve_mock   # announces "MacMischer mock" on
 
 Then run the app in the Simulator: "MacMischer mock" shows up in the list.
 
-Two environment variables skip the taps (Debug and Release alike; they do nothing unless set):
+Environment variables for testing (Debug and Release alike; they do nothing unless set):
 `MM_CONNECT=<server name>` connects as soon as that server shows up, `MM_PAGE=<index>` then opens
-that page. From the command line:
+that page, and `MM_NO_BONJOUR=1` turns Bonjour off so only the subnet scan finds servers. From the
+command line:
 
 ```sh
 SIMCTL_CHILD_MM_CONNECT="MacMischer mock" SIMCTL_CHILD_MM_PAGE=1 \
