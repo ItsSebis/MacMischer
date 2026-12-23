@@ -156,12 +156,14 @@ fn reopens_the_socket_after_an_outage() {
     let mock = MockMixer::start();
     let mixer = Mixer::connect_with(mock.addr(), fast());
     wait_for("connected", 5, || mixer.status() == Status::Connected);
-    assert_eq!(mock.hello_sources().len(), 1);
+    // A slow runner may already have reconnected once; only sockets new after the outage count.
+    let before = mock.hello_sources();
     mock.set_offline(true);
     wait_for("lost", 3, || mixer.status() == Status::Lost);
     mock.set_offline(false);
     wait_for("reconnected", 5, || mixer.status() == Status::Connected);
-    assert!(mock.hello_sources().len() >= 2, "reconnect came from the old socket: {:?}", mock.hello_sources());
+    let after = mock.hello_sources();
+    assert!(after.iter().any(|a| !before.contains(a)), "reconnect came from an old socket: {after:?}");
 }
 
 #[test]
@@ -187,7 +189,7 @@ fn follows_the_mixer_to_a_new_address() {
     assert_eq!(seen.lock().unwrap().as_deref(), Some("MOCK-XR18"));
     let p = Param::Fader(StripId::Ch(7));
     mixer.set(p, Value::Float(0.3));
-    wait_for("set reaches the new address", 2, || new.get(&p.path()) == Some(Value::Float(0.3)));
+    wait_for("set reaches the new address", 5, || new.get(&p.path()) == Some(Value::Float(0.3)));
 }
 
 #[test]

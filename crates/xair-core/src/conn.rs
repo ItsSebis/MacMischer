@@ -390,6 +390,9 @@ impl Conn {
                         self.to = a;
                         *lock(&self.shared.addr) = a;
                         self.last_hello = None;
+                        // Give the new address a full interval: reopening the socket now could
+                        // drop its answer to the hello.
+                        self.last_recover = Some(now);
                         self.shared.repaint();
                     }
                 }
