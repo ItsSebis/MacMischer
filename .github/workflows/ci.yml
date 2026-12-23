@@ -40,7 +40,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-22.04]
+        # macOS runners are often unavailable for long stretches ("capacity constraints for macOS
+        # arm64"), which held pull requests for hours. Pull requests test on Linux and Windows;
+        # every push to main also tests on macOS.
+        os: ${{ fromJSON(github.event_name == 'push' && '["macos-latest","windows-latest","ubuntu-22.04"]' || '["windows-latest","ubuntu-22.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
