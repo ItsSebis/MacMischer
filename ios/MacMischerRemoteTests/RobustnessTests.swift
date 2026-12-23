@@ -189,13 +189,71 @@ final class ReconnectTests: XCTestCase {
         XCTAssertEqual(links.count, 2, "straight away on return")
     }
 
+    private func monitorPage(_ index: Int, strip: String) -> Page {
+        Page(index: index, name: "P\(index)", bus: nil, max: 1, meters: false,
+             strips: [StripInfo(id: strip, name: strip, color: "#e84a4a", stereo: false)])
+    }
+
+    private func state(_ strip: String, _ value: Double) -> PageState {
+        PageState(connected: true, strips: [strip: StripState(value: value, db: "-10.0", muted: false)])
+    }
+
+    /// Back to the list, then quickly into another page: SwiftUI reports the old page's
+    /// disappearance only after the new one appeared.
+    func testALateDisappearDoesNotCloseTheNewPage() {
+        connectAndOpen()                       // page 1 open
+        model.open(page: 0)                    // new page appears first
+        model.leavePage(1)                     // then the old one's onDisappear
+        XCTAssertEqual(sent, [.open(page: 0)])
+        model.handle(.page(monitorPage(0, strip: "5")), from: s)
+        model.handle(.state(state("5", 0.3)), from: s)
+        XCTAssertEqual(model.page?.index, 0, "the new page stays open")
+        XCTAssertEqual(model.pageState?.strips["5"]?.value, 0.3)
+        XCTAssertEqual(model.startPage, 0, "and is the one to come back to")
+    }
+
+    /// Messages for the previous page still on the way must not land in the new one.
+    func testStateOfThePreviousPageIsDropped() {
+        connectAndOpen()                       // page 1, strip "1"
+        model.leavePage(1)
+        model.open(page: 0)
+        model.handle(.state(state("1", 0.9)), from: s)   // page 1's, sent before our open arrived
+        model.handle(.meters(["1": -3]), from: s)
+        XCTAssertNil(model.pageState, "not shown on the new page")
+        XCTAssertTrue(model.meters.isEmpty)
+        model.handle(.page(monitorPage(1, strip: "1")), from: s)  // a stale page message too
+        XCTAssertNil(model.page)
+        model.handle(.page(monitorPage(0, strip: "5")), from: s)
+        model.handle(.state(state("5", 0.3)), from: s)
+        XCTAssertEqual(model.page?.index, 0)
+        XCTAssertEqual(model.pageState?.strips["5"]?.value, 0.3)
+    }
+
+    /// After going back to the list the server keeps sending the old page's state; it is ignored.
+    func testNothingComesBackAfterLeaving() {
+        connectAndOpen()
+        model.leavePage(1)
+        model.handle(.state(state("1", 0.9)), from: s)
+        model.handle(.meters(["1": -3]), from: s)
+        XCTAssertNil(model.pageState)
+        XCTAssertTrue(model.meters.isEmpty)
+    }
+
+    /// onAppear can fire again for the page already shown (e.g. after closing a sheet).
+    func testReopeningTheOpenPageKeepsIt() {
+        connectAndOpen()
+        model.open(page: 1)
+        XCTAssertTrue(sent.isEmpty, "no second open")
+        XCTAssertNotNil(model.pageState, "nothing cleared")
+    }
+
     func testRemembersTheServerAndItsLastPage() {
         connectAndOpen()
         let k = model.known.find(s.id)
         XCTAssertEqual(k?.host, "10.0.0.5")
         XCTAssertEqual(k?.lastPage, 1)
         XCTAssertEqual(model.startPage, 1, "next time: straight to the page left open")
-        model.leavePage()
+        model.leavePage(1)
         XCTAssertNil(model.known.find(s.id)?.lastPage, "went back to the list on purpose")
         XCTAssertNil(model.startPage)
     }

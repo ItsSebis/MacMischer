@@ -4,6 +4,10 @@ import SwiftUI
 struct ConnectedView: View {
     @Environment(AppModel.self) private var model
     @State private var path: [Int] = []
+    /// The jump to the last page happens once per connection. The list's onAppear also fires on
+    /// every return from a page, before that page reports it was left, which pushed it again
+    /// underneath (back then needed two taps).
+    @State private var autoOpened = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -40,6 +44,8 @@ struct ConnectedView: View {
             .onAppear {
                 // Straight to the only page, or the one left open last time.
                 // Debug hook: MM_PAGE=<index> picks the page instead.
+                guard !autoOpened else { return }
+                autoOpened = true
                 guard path.isEmpty else { return }
                 if let i = ProcessInfo.processInfo.environment["MM_PAGE"].flatMap(Int.init), model.pages.indices.contains(i) {
                     path = [i]

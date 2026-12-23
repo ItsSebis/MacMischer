@@ -99,6 +99,7 @@ final class StripControlTests: XCTestCase {
         let ep = NWEndpoint.service(name: "T", type: "_macmischer._tcp", domain: "local.", interface: nil)
         let s = Server(name: "T", txt: ["id": "t"], endpoint: ep)
         model.handle(.pages([PageInfo(name: "P")]), from: s)
+        model.open(page: 0)
         model.handle(.page(Page(index: 0, name: "P", bus: nil, max: 0.85, meters: true,
                                 strips: [StripInfo(id: "1", name: "Kick", color: "#e84a4a", stereo: false)])), from: s)
         model.handle(.state(state(0.5, muted: false)), from: s)
