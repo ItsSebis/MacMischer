@@ -5,7 +5,9 @@ with no address to type or remember. It is a second client of the existing web r
 server, same port, same WebSocket protocol (docs/REMOTE.md), same pages, PINs and caps. The web
 remote and its home-screen PWA stay fully supported and unchanged.
 
-Status: I0 (desktop announcement, `/api/info`, `hello` with `v`/`id`) is in PR #16; the app is not started.
+Status: built up to I4, in stacked PRs: I0 #16, I1/I2 #17, I3 #18, I4 #20; the iOS CI job is in #19.
+Left: the device tests (real iPhone, network switches) and the TestFlight upload, which needs an
+Apple Developer Program membership (steps in ios/README.md).
 
 ## Goals and non-goals
 
