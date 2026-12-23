@@ -210,4 +210,18 @@ mod tests {
         mixer.set(p, Value::Float(0.4));
         wait_for("set sent by the restarted thread", || mock.get(&p.path()) == Some(Value::Float(0.4)));
     }
+
+    #[test]
+    fn rta_comes_back_after_a_restart() {
+        let mock = MockMixer::start();
+        let timing = Timing { hello_every: Duration::from_millis(100), ..Timing::default() };
+        let mixer = Mixer::connect_with(mock.addr(), timing);
+        wait_for("connected", || mixer.status() == Status::Connected);
+        mixer.set_rta_wanted(true);
+        wait_for("rta", || mixer.meters().rta.len() == 100);
+        let _ = mixer.tx.send(Cmd::Crash);
+        wait_for("lost after the crash", || mixer.status() == Status::Lost);
+        mixer.meters().rta_updated = None;
+        wait_for("rta after the restart", || mixer.meters().rta_updated.is_some());
+    }
 }

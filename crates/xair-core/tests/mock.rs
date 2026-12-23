@@ -108,10 +108,7 @@ fn rta_only_while_wanted() {
     assert!(mock.meter_subscribes(4) > 0);
     assert!(mixer.meters().rta_updated.is_some());
     mixer.set_rta_wanted(false);
-    assert!(mixer.meters().rta.is_empty() || {
-        std::thread::sleep(Duration::from_millis(100));
-        mixer.meters().rta.is_empty()
-    });
+    wait_for("rta cleared", 2, || mixer.meters().rta.is_empty());
     std::thread::sleep(Duration::from_millis(300));
     assert!(mixer.meters().rta.is_empty(), "stragglers ignored after off");
 }

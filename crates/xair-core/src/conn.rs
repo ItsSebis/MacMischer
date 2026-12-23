@@ -11,6 +11,7 @@ use rosc::{OscMessage, OscType};
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use xair_proto::{meters, osc, Param, Value};
@@ -93,6 +94,9 @@ struct Conn {
     sync_waiting: HashMap<Param, (Instant, u32)>,
     sync_total: usize,
     rta_wanted: bool,
+    /// Last `/meters/4` subscribe; repeated until RTA blobs arrive (one lost datagram must not
+    /// leave the RTA blank until the next keepalive).
+    last_rta_sub: Option<Instant>,
     rediscover: Rediscover,
     /// Last socket reopen / search while the mixer is silent.
     last_recover: Option<Instant>,
@@ -144,6 +148,8 @@ fn run_once(shared: &Arc<Shared>, rx: &Receiver<Cmd>, timing: &Timing, rediscove
     let Some(sock) = bind() else { return Exit::Restart };
     let to = *lock(&shared.addr);
     let shared = shared.clone();
+    // Survives a restart: the UI only sends `Cmd::Rta` on change.
+    let rta_wanted = shared.rta_wanted.load(Ordering::Relaxed);
     let now = Instant::now();
     let mut c = Conn {
         sock,
@@ -159,7 +165,8 @@ fn run_once(shared: &Arc<Shared>, rx: &Receiver<Cmd>, timing: &Timing, rediscove
         sync_queue: Vec::new(),
         sync_waiting: HashMap::new(),
         sync_total: 0,
-        rta_wanted: false,
+        rta_wanted,
+        last_rta_sub: None,
         rediscover: rediscover.clone(),
         last_recover: None,
         searching: None,
@@ -210,11 +217,16 @@ impl Conn {
         self.send(&osc::encode("/meters", vec![OscType::String(format!("/meters/{bank}"))]));
     }
 
+    fn subscribe_rta(&mut self, now: Instant) {
+        self.subscribe("4");
+        self.last_rta_sub = Some(now);
+    }
+
     fn set_rta(&mut self, on: bool) {
         self.rta_wanted = on;
         if on {
             if self.connected {
-                self.subscribe("4");
+                self.subscribe_rta(Instant::now());
             }
         } else {
             let mut mt = lock(&self.shared.meters);
@@ -334,9 +346,16 @@ impl Conn {
                 self.subscribe(m);
             }
             if self.rta_wanted {
-                self.subscribe("4");
+                self.subscribe_rta(now);
             }
             self.last_keepalive = Some(now);
+        } else if self.rta_wanted && self.last_rta_sub.is_none_or(|t| now - t >= self.timing.hello_every) {
+            let flowing = lock(&self.shared.meters).rta_updated.is_some_and(|t| now - t < self.timing.hello_every);
+            if flowing {
+                self.last_rta_sub = Some(now); // just throttles this check
+            } else {
+                self.subscribe_rta(now);
+            }
         }
         if !self.pending.is_empty() && now - self.last_flush >= self.timing.flush {
             for (p, v) in self.pending.drain() {
