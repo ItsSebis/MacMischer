@@ -65,9 +65,17 @@ catalog by `tools/make-icon.sh` (needs `brew install librsvg`). Rerun it after c
 
 ## On your iPhone
 
-Set your team under Signing & Capabilities (target MacMischerRemote), connect the phone, turn on
-Developer Mode on it (Settings → Privacy & Security), and run. With a free Apple ID the install
-expires after 7 days; TestFlight needs the Apple Developer Program.
+Sign in with your Apple ID once under Xcode → Settings → Accounts. Connect the phone, unlock it,
+trust this Mac, and turn on Developer Mode (Settings → Privacy & Security). Then:
+
+```sh
+ios/tools/install-device.sh            # first connected iPhone; or pass a device name or UDID
+```
+
+It reads your team from your "Apple Development" certificate (or `TEAM=...`), so nothing personal
+is committed and `xcodegen` can regenerate the project freely. With a free Apple ID the install
+expires after 7 days (run it again to renew); TestFlight needs the Apple Developer Program.
+Running from Xcode works too: set your team under Signing & Capabilities after each `xcodegen`.
 
 ## TestFlight
 
