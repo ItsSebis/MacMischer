@@ -134,3 +134,38 @@ fn rejects_foreign_origin() {
         assert!(tokio_tungstenite::connect_async(req).await.is_err());
     });
 }
+
+/// Plain HTTP GET on localhost (no client dependency): returns the response body.
+fn http_get(port: u16, path: &str) -> String {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").unwrap();
+    let mut resp = String::new();
+    s.read_to_string(&mut resp).unwrap();
+    assert!(resp.starts_with("HTTP/1.1 200"), "{resp}");
+    resp.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default()
+}
+
+#[test]
+fn identity_in_api_info_and_hello() {
+    let (_mock, _mixer, remote, port) = setup("1234");
+    let id = xair_remote::new_server_id();
+    assert_eq!(id.len(), 16);
+    assert_ne!(id, xair_remote::new_server_id(), "IDs are random");
+    remote.set_identity(xair_remote::Identity { id: id.clone(), name: "Test Mac".into() });
+
+    let info: Json = serde_json::from_str(&http_get(port, "/api/info")).unwrap();
+    assert_eq!(
+        info,
+        json!({"app":"macmischer","v":1,"id":id,"name":"Test Mac","mixer":"MOCK-XR18","pin":true})
+    );
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/ws")).await.unwrap();
+        let hello = next_of(&mut ws, "hello").await;
+        assert_eq!(hello["v"], 1);
+        assert_eq!(hello["id"], id.as_str());
+        assert_eq!(hello["name"], "MOCK-XR18");
+    });
+}
