@@ -3,7 +3,7 @@
 A physical knob that controls one fader on the XR18, with no laptop or MacMischer running.
 Example uses: a wall knob for a TV room or a lobby, or a musician's own monitor level.
 
-Status: design only, nothing built. It depends on the reconnect hardening (PR #11), which the
+Status: K1 (logic, terminal input, mock tests) is in PR #14; K2 (GPIO) and K3 not started. It depends on the reconnect hardening (PR #11), which the
 knob reuses for a mixer that reboots or moves to a new IP.
 
 ## Shape
@@ -53,8 +53,10 @@ crates/knob/
 ├── src/main.rs     # config, find the mixer, wire the threads, signal handling
 ├── src/quad.rs     # pure quadrature decoder (Gray-code table → ±1 per detent)
 ├── src/knob.rs     # pure knob logic: detents + time → new level / mute / home
-├── src/gpio.rs     # RPPAL glue (Linux only, feature "gpio")
-└── src/sim.rs      # dev input on a Mac: ↑/↓ = detents, space = push
+├── src/button.rs   # press / long press, decided on release
+├── src/engine.rs   # runs the knob logic on xair_core::Mixer
+├── src/gpio.rs     # RPPAL glue (Linux only, feature "gpio"; K2)
+└── src/sim.rs      # dev input from the terminal: + / - / p / h and Enter
 ```
 
 `rppal` is behind a `gpio` cargo feature that is only built on Linux. The crate therefore builds and
@@ -91,17 +93,19 @@ on long press (≥ 1 s): go to home_db
 
 - Writes go through `Mixer::set`. That gives the existing ~15 ms coalescing (a fast spin sends only
   the latest value) and mirroring to linked pairs.
-- Before acting on a turn that comes after a long pause (> 2 s), re-query the target fader. This
-  covers the still-unverified `/xremote` push (PROTOCOL.md marks it TBD); without it, a stale
-  value could cause a jump.
-- Targets: a strip fader (`1`, `a2`, `l`) or a bus send (`5 > a1`), using the strip names the
-  keyboard uses (`1`…`16`, `a1`–`a6`, `f1`–`f4`, `r`, `l` …). See README "Keyboard".
+- The engine re-queries the target (level, and mute for a fader) every second while connected.
+  This covers the still-unverified `/xremote` push (PROTOCOL.md marks it TBD): a change made
+  elsewhere is the starting point of the next turn within a second, with no jump.
+- A press on a send target (sends have no mute) drops the send to off and a second press restores
+  it; turning in between takes over.
+- Targets use the console's short names (`StripId::from_short`): a strip fader (`5`, `B3`, `LR`)
+  or a send (`5 > B1`, `AUX > S2`).
 
 ### Configuration (`/etc/xair-knob.toml`)
 
 ```toml
 mixer = "SEBIS-XR18"     # name to discover; or ip = "10.5.5.48"
-target = "a3"             # bus 3; "5 > a1" = channel 5's send to bus 1; "l" = main
+target = "B3"             # bus 3; "5 > B1" = channel 5's send to bus 1; "LR" = main
 step_db = 1.0
 floor_db = -40.0          # one click below this = off
 max_db = 0.0              # cap, like the web remote's max_db
@@ -140,7 +144,7 @@ socket going bad. There is no UI, so a mixer that is off just leaves the LED dar
 |---|---|
 | Unit | `quad.rs`: forward and back sequences, bounce sequences that must not count, 2/4 transitions per detent. `knob.rs`: step sizes across the fader law segments, cap, floor ↔ -inf, acceleration, refusal while syncing, re-query after a pause. |
 | Integration | `xair-mock`: turn → value arrives at the mock. A `console_set` change on the mock moves the knob's starting point. The mixer moves to a new address while the knob keeps working. |
-| Dev | `cargo run -p xair-knob -- --mock` with `sim.rs` arrow keys, alongside MacMischer `--ip 127.0.0.1:<port>` to watch the fader move. |
+| Dev | `cargo run -p xair-knob -- --mock`, typing `+` / `-` / `p` / `h` and Enter. |
 | Hardware | A slow and a fast spin give no missed or extra steps. Push and long press work. Unplug the mixer and plug it back in. Pull the Pi's power. Use it at the same time as MacMischer and a phone. |
 
 ## Milestones
