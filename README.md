@@ -55,7 +55,8 @@ The icon source is `assets/icon/icon.svg`; regenerate PNGs with `cargo run -p ic
 - Stereo-linked pairs appear as one wide strip.
 - **Web remote** (Ctrl/Cmd+P): phones/tablets on the LAN control selected strips — e.g. a musician's
   own monitor mix (page bound to a bus) or a capped TV-room volume. Scan the QR code; optional PIN;
-  "Add to Home Screen" for a full-screen app. Try it without hardware:
+  "Add to Home Screen" for a full-screen app. While on, it is also announced on the local network
+  (`_macmischer._tcp`) for the upcoming iOS app (docs/REMOTE.md). Try it without hardware:
   `cargo run -p xair-remote --example serve_mock` → http://localhost:8019/. Protocol: docs/REMOTE.md.
 - **MIDI** (Ctrl/Cmd+M, toolbar "MIDI"): a hardware controller drives faders, pans, mute, solo, strip
   select and scene recall. Pick the device, choose a target, press *Learn* and move a control.

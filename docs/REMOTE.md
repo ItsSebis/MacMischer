@@ -33,11 +33,22 @@ A linked pair is shown as one strip (id = the odd member, `"stereo": true`); fad
 and it has two meters (`meters` carries both sides: `3` is L, `3:R` is R). Strips that are stereo by nature (Aux In, FX returns, Main) are `"stereo": true` too and also get two meters. Double-tapping a fader resets it to 0 dB, or to `max_db` if that is lower;
 mute is left as it is.
 
+## Network announcement (for the iOS app)
+
+While the remote is on, the desktop app announces it on the local network (Bonjour / DNS-SD) as
+service type `_macmischer._tcp` on the remote's port. The instance name is the computer's name.
+TXT record: `v` (protocol version, 1), `id` (stable server ID, kept in `prefs.toml` as `remote_id`),
+`mixer` (connected mixer's name, or empty), `pin` (`1` if a PIN is needed). The records live 2 minutes
+in other devices' caches; quitting withdraws them at once. Check from a Mac:
+`dns-sd -B _macmischer._tcp` and `dns-sd -L "<name>" _macmischer._tcp`. Clients identify a server by
+`id`, not by address, so it is found again after either side changes network.
+
 ## HTTP
 | Path | |
 |---|---|
 | `GET /` | the single-page app (HTML/CSS/JS inline) |
 | `GET /manifest.webmanifest`, `GET /icon.png` | PWA install (iOS/Android home screen) |
+| `GET /api/info` | identifies the server to native clients: `{"app":"macmischer","v":1,"id":"…","name":"Sebis-MacBook","mixer":"SEBIS-XR18","pin":true}` |
 | `GET /ws` | WebSocket upgrade (Origin must match Host) |
 
 ## WebSocket messages (JSON, one object per text frame)
@@ -52,7 +63,7 @@ mute is left as it is.
 
 ### Server → client
 ```json
-{"t":"hello","name":"SEBIS-XR18","pin":true}          // pin = PIN required
+{"t":"hello","name":"SEBIS-XR18","pin":true,"v":1,"id":"7f3c…"}   // pin = PIN required; v = protocol version, id = stable server ID
 {"t":"auth","ok":false}                                // wrong PIN (connection stays open for retry)
 {"t":"pages","pages":[{"name":"Drums monitor"},{"name":"TV"}]}   // after auth (or immediately without PIN)
 {"t":"page","index":0,"name":"Drums monitor","bus":"Bus 2","max":0.85,

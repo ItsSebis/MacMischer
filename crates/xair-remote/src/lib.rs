@@ -3,10 +3,15 @@
 //!
 //! The app owns a [`Remote`]; it passes the current mixer with [`Remote::set_mixer`] and the
 //! configuration with [`Remote::configure`]. Changing the port restarts the listener.
+//!
+//! With an [`Identity`] set and announcing switched on ([`Remote::set_announce`]), a running
+//! remote is also announced on the local network (`_macmischer._tcp`) for the iOS app.
 
+pub mod announce;
 pub mod config;
 mod session;
 
+pub use announce::PROTOCOL_VERSION;
 pub use config::{PageConfig, RemoteConfig, DEFAULT_PORT};
 
 use axum::extract::ws::WebSocketUpgrade;
@@ -16,9 +21,38 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 use xair_core::Mixer;
+
+/// How often the announcement is checked against the current state (mixer name, PIN).
+const ANNOUNCE_EVERY: Duration = Duration::from_secs(2);
+
+/// Who this server is, for native clients: a stable ID and a display name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Identity {
+    /// Stable across networks, IP changes and renames (the app keeps it in its preferences).
+    pub id: String,
+    /// Shown in client lists, e.g. the computer's name.
+    pub name: String,
+}
+
+/// A new random server ID (16 hex digits).
+pub fn new_server_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+    h.write_u32(std::process::id());
+    format!("{:016x}", h.finish())
+}
+
+/// The computer's name for client lists ("Sebis-MacBook" from "Sebis-MacBook.local").
+pub fn default_instance_name() -> String {
+    let host = gethostname::gethostname().to_string_lossy().into_owned();
+    let name = host.split('.').next().unwrap_or("").trim();
+    if name.is_empty() { "MacMischer".into() } else { name.into() }
+}
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const MANIFEST: &str = include_str!("../web/manifest.webmanifest");
@@ -33,6 +67,34 @@ pub(crate) struct Shared {
     pub clients: AtomicUsize,
     /// Bumped on config change so sessions re-send pages.
     pub config_gen: AtomicUsize,
+    pub identity: RwLock<Identity>,
+    /// Announce on the local network while running (needs an identity).
+    pub announce: AtomicBool,
+    /// Port the server is listening on, 0 when not running.
+    pub running_port: AtomicU16,
+}
+
+impl Shared {
+    fn mixer_name(&self) -> String {
+        let m = self.mixer.read().unwrap();
+        m.as_ref().and_then(|m| m.state().info.as_ref().map(|i| i.name.clone())).unwrap_or_default()
+    }
+
+    /// The announcement wanted right now, if any.
+    fn advert(&self) -> Option<announce::Advert> {
+        let port = self.running_port.load(Ordering::Relaxed);
+        let id = self.identity.read().unwrap().clone();
+        if port == 0 || !self.announce.load(Ordering::Relaxed) || id.id.is_empty() {
+            return None;
+        }
+        Some(announce::Advert {
+            instance: id.name,
+            id: id.id,
+            port,
+            mixer: self.mixer_name(),
+            pin: !self.config.read().unwrap().pin.is_empty(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +114,7 @@ pub struct Remote {
     rt: tokio::runtime::Runtime,
     server: Option<Server>,
     status: Arc<Mutex<RemoteStatus>>,
+    announcer: Arc<Mutex<announce::Announcer>>,
 }
 
 impl Default for Remote {
@@ -68,18 +131,47 @@ impl Remote {
             .enable_all()
             .build()
             .expect("tokio runtime");
-        Remote {
-            shared: Arc::new(Shared {
-                mixer: RwLock::new(None),
-                config: RwLock::new(RemoteConfig::default()),
-                locked: AtomicBool::new(false),
-                clients: AtomicUsize::new(0),
-                config_gen: AtomicUsize::new(0),
-            }),
-            rt,
-            server: None,
-            status: Arc::new(Mutex::new(RemoteStatus::Off)),
-        }
+        let shared = Arc::new(Shared {
+            mixer: RwLock::new(None),
+            config: RwLock::new(RemoteConfig::default()),
+            locked: AtomicBool::new(false),
+            clients: AtomicUsize::new(0),
+            config_gen: AtomicUsize::new(0),
+            identity: RwLock::new(Identity::default()),
+            announce: AtomicBool::new(false),
+            running_port: AtomicU16::new(0),
+        });
+        let announcer = Arc::new(Mutex::new(announce::Announcer::default()));
+        // Follows changes the app does not report (mixer connects, renamed) and keeps going while
+        // the window is hidden in the menu bar.
+        let (sh, an) = (shared.clone(), announcer.clone());
+        rt.spawn(async move {
+            let mut every = tokio::time::interval(ANNOUNCE_EVERY);
+            loop {
+                every.tick().await;
+                let want = sh.advert();
+                an.lock().unwrap().update(want);
+            }
+        });
+        Remote { shared, rt, server: None, status: Arc::new(Mutex::new(RemoteStatus::Off)), announcer }
+    }
+
+    /// Set who this server is (stable ID and display name) for `hello`, `/api/info` and the
+    /// announcement.
+    pub fn set_identity(&self, id: Identity) {
+        *self.shared.identity.write().unwrap() = id;
+        self.refresh_announce();
+    }
+
+    /// Announce on the local network while the remote runs (off by default).
+    pub fn set_announce(&self, on: bool) {
+        self.shared.announce.store(on, Ordering::Relaxed);
+        self.refresh_announce();
+    }
+
+    fn refresh_announce(&self) {
+        let want = self.shared.advert();
+        self.announcer.lock().unwrap().update(want);
     }
 
     pub fn set_mixer(&self, mixer: Option<Arc<Mixer>>) {
@@ -116,9 +208,11 @@ impl Remote {
             let _ = s.shutdown.send(());
         }
         *self.status.lock().unwrap() = RemoteStatus::Off;
+        self.shared.running_port.store(0, Ordering::Relaxed);
         if let Some(port) = want {
             self.start(port);
         }
+        self.refresh_announce();
     }
 
     fn start(&mut self, port: u16) {
@@ -127,14 +221,17 @@ impl Remote {
             .route("/", get(index))
             .route("/manifest.webmanifest", get(manifest))
             .route("/icon.png", get(icon))
+            .route("/api/info", get(info))
             .route("/ws", get(ws))
             .with_state(self.shared.clone());
         let status = self.status.clone();
+        let shared = self.shared.clone();
         // Bind synchronously so errors (port in use) show up immediately.
         let listener = self.rt.block_on(tokio::net::TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))));
         match listener {
             Ok(l) => {
                 *status.lock().unwrap() = RemoteStatus::Running { port };
+                self.shared.running_port.store(port, Ordering::Relaxed);
                 tracing::info!("web remote on port {port}");
                 self.rt.spawn(async move {
                     let r = axum::serve(l, app)
@@ -143,6 +240,7 @@ impl Remote {
                         })
                         .await;
                     if let Err(e) = r {
+                        shared.running_port.store(0, Ordering::Relaxed);
                         *status.lock().unwrap() = RemoteStatus::Error(e.to_string());
                     }
                 });
@@ -161,6 +259,7 @@ impl Drop for Remote {
         if let Some(s) = self.server.take() {
             let _ = s.shutdown.send(());
         }
+        self.announcer.lock().unwrap().shutdown();
     }
 }
 
@@ -182,6 +281,21 @@ pub fn lan_addresses() -> Vec<IpAddr> {
 
 async fn index() -> Response {
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], INDEX_HTML).into_response()
+}
+
+/// Identifies the server to native clients (e.g. the iOS app's network scan). Reveals nothing the
+/// network announcement does not already carry.
+async fn info(State(shared): State<Arc<Shared>>) -> Response {
+    let id = shared.identity.read().unwrap().clone();
+    let body = serde_json::json!({
+        "app": "macmischer",
+        "v": PROTOCOL_VERSION,
+        "id": id.id,
+        "name": id.name,
+        "mixer": shared.mixer_name(),
+        "pin": !shared.config.read().unwrap().pin.is_empty(),
+    });
+    ([(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")], body.to_string()).into_response()
 }
 
 async fn manifest() -> Response {

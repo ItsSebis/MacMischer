@@ -42,7 +42,8 @@ pub(crate) async fn run(shared: Arc<Shared>, sock: WebSocket) {
     let name = s.mixer().and_then(|m| m.state().info.as_ref().map(|i| i.name.clone())).unwrap_or_default();
     let pin_required = !s.pin().is_empty();
     s.authed = !pin_required;
-    let mut out = vec![json!({"t":"hello","name":name,"pin":pin_required})];
+    let id = s.shared.identity.read().unwrap().id.clone();
+    let mut out = vec![json!({"t":"hello","name":name,"pin":pin_required,"v":crate::PROTOCOL_VERSION,"id":id})];
     if s.authed {
         out.push(s.pages_msg());
         s.gen = s.shared.config_gen.load(Ordering::Relaxed);
@@ -331,6 +332,9 @@ mod tests {
             locked: AtomicBool::new(false),
             clients: AtomicUsize::new(0),
             config_gen: AtomicUsize::new(0),
+            identity: RwLock::new(Default::default()),
+            announce: AtomicBool::new(false),
+            running_port: std::sync::atomic::AtomicU16::new(0),
         });
         let authed = pin.is_empty();
         Rig { _mock: mock, mixer, s: Session { shared, authed, pin_tries: 0, page: None, last_state: None, gen: 0 } }

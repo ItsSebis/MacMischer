@@ -22,6 +22,8 @@ pub struct Prefs {
     /// Closing the window quits even while the web remote is on (default: keep running in the
     /// menu bar / tray so the remote keeps serving).
     pub quit_on_close: bool,
+    /// Stable ID of this installation's web remote, announced to the iOS app (created on first run).
+    pub remote_id: Option<String>,
     /// Safety limiter threshold in dB (None: the default, -3 dB).
     pub limiter_thr_db: Option<f32>,
     /// MIDI input: enabled, device and bindings (not part of the show file).

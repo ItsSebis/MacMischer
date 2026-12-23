@@ -109,6 +109,7 @@ impl App {
         };
         app.rta_ui.docked = app.session.prefs.ui.rta_docked;
         // Dev aid for screenshots: MM_SHOW=editor|help|dca|scenes|routing opens that dialog on start.
+        app.announce_remote();
         match std::env::var("MM_SHOW").as_deref() {
             Ok("editor") => app.editor = Some(BankEditor::open(0, &app.session.banks.list()[0])),
             Ok("help") => app.show_help = true,
@@ -171,6 +172,22 @@ impl App {
         let ctx = self.ctx.clone();
         mixer.set_repaint(move || ctx.request_repaint());
         self.conn = Conn::Mixer(mixer);
+    }
+
+    /// Give the web remote its stable identity and let the iOS app find it on the network
+    /// (announced only while the remote is on).
+    fn announce_remote(&mut self) {
+        let id = match &self.session.prefs.remote_id {
+            Some(id) if !id.is_empty() => id.clone(),
+            _ => {
+                let id = xair_remote::new_server_id();
+                self.session.prefs.remote_id = Some(id.clone());
+                self.session.prefs.save();
+                id
+            }
+        };
+        self.remote.set_identity(xair_remote::Identity { id, name: xair_remote::default_instance_name() });
+        self.remote.set_announce(true);
     }
 
     fn remember_mixer(&mut self, addr: SocketAddr) {
@@ -544,6 +561,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
+        self.remote.set_announce(false); // goodbye to the iOS app's list, even if we are not dropped
         self.session.save_now();
     }
 

@@ -1,5 +1,7 @@
 //! Try the web remote without hardware: mock mixer + remote on port 8019.
 //! `cargo run -p xair-remote --example serve_mock` then open http://localhost:8019/
+//! Also announced on the local network as "MacMischer mock" (`dns-sd -B _macmischer._tcp`), so the
+//! iOS app finds it.
 
 use std::sync::Arc;
 use xair_core::Mixer;
@@ -22,8 +24,12 @@ fn main() {
             PageConfig::new("TV volume", vec![StripId::Dca(2)], None),
         ],
     });
+    // A fixed ID, so the iOS app recognises the mock across runs.
+    remote.set_identity(xair_remote::Identity { id: "0000mockmixer000".into(), name: "MacMischer mock".into() });
+    remote.set_announce(true);
     println!("web remote: http://localhost:8019/  ({:?})", remote.status());
-    loop {
-        std::thread::sleep(std::time::Duration::from_secs(1));
-    }
+    // Runs until stdin closes (Ctrl+D); dropping the remote then withdraws the announcement.
+    let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+    drop(remote);
+    std::thread::sleep(std::time::Duration::from_millis(500)); // let the goodbye go out
 }
