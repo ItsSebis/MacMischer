@@ -24,6 +24,8 @@ pub struct Prefs {
     pub quit_on_close: bool,
     /// Stable ID of this installation's web remote, announced to the iOS app (created on first run).
     pub remote_id: Option<String>,
+    /// Safety limiter threshold in dB (None: the default, -3 dB).
+    pub limiter_thr_db: Option<f32>,
     /// MIDI input: enabled, device and bindings (not part of the show file).
     #[serde(deserialize_with = "crate::midi::lenient_prefs")]
     pub midi: crate::midi::MidiPrefs,
@@ -31,6 +33,14 @@ pub struct Prefs {
     pub background: crate::background::BackgroundPrefs,
     /// Launch update check and the skipped Release.
     pub updates: crate::updater::UpdatePrefs,
+}
+
+impl Prefs {
+    /// Safety limiter threshold, clamped to the offered range.
+    pub fn limiter_thr(&self) -> f32 {
+        let r = crate::limiter::THR_RANGE;
+        self.limiter_thr_db.unwrap_or(crate::limiter::DEFAULT_THR_DB).clamp(*r.start(), *r.end())
+    }
 }
 
 /// Layout sizes the user chose by dragging panel edges.
