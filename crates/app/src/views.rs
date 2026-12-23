@@ -40,6 +40,10 @@ pub struct Ctx<'a> {
     pub rta: &'a crate::rta::RtaTrace,
     /// Set by the EQ view when it was drawn this frame (drives the RTA subscription).
     pub rta_shown: bool,
+    /// The main compressor currently has the safety limiter's shape.
+    pub limiter_on: bool,
+    /// Turning the limiter off will restore the settings it replaced.
+    pub limiter_restorable: bool,
 }
 
 /// What the detail panel shows for the selected strip.

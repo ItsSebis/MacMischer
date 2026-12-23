@@ -192,6 +192,19 @@ fn comp_section(ui: &mut Ui, c: &mut Ctx, s: StripId, w: f32, titled: bool) {
             small_label(ui, "Env");
             combo(ui, c, s, Proc::DynEnv, &strs(&DYN_ENVS), 44.0);
             on_toggle(ui, c, s, Proc::DynAuto, "Auto");
+            if s == StripId::Main {
+                ui.separator();
+                let hover = if c.limiter_on && c.limiter_restorable {
+                    "Safety limiter is on. Click to turn it off and restore the compressor settings it replaced."
+                } else if c.limiter_on {
+                    "Safety limiter is on (set by a scene or another session). Click to switch the main compressor off."
+                } else {
+                    "Turn the main compressor into a near-limiter: peak, 100:1, fastest attack, threshold from Settings → Safety. Not a brickwall."
+                };
+                if ui.selectable_label(c.limiter_on, "Safety limiter").on_hover_text(hover).clicked() {
+                    c.actions.push(if c.limiter_on { Action::LimiterDisarm } else { Action::LimiterArm });
+                }
+            }
         });
         let bw = bar_w_for(w);
         ui.horizontal_top(|ui| {
