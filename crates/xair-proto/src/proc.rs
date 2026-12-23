@@ -173,6 +173,16 @@ impl Proc {
         }
     }
 
+    /// Wire value for a real-world value (Hz, dB, ms; ints as enum index): the inverse of
+    /// `MixerState::proc_value`. Unscaled floats pass through.
+    pub fn wire(self, real: f32) -> crate::Value {
+        if self.is_int() {
+            crate::Value::Int(real as i32)
+        } else {
+            crate::Value::Float(self.scale().map_or(real, |s| s.from_value(real)))
+        }
+    }
+
     /// Integer-valued (switch / enum) parameter; everything else is a float.
     pub fn is_int(self) -> bool {
         matches!(

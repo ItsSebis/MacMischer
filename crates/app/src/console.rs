@@ -231,15 +231,19 @@ impl Console {
             Action::RenameScene(i, name) => m.set(Param::SnapName(i), Value::Str(name)),
             Action::ToggleLock => self.locked = !self.locked,
             Action::Undo => match self.history.undo(|p| m.state().get(p).cloned()) {
-                Some((p, v)) => {
-                    m.set(p, v);
+                Some(step) => {
+                    for (p, v) in step {
+                        m.set(p, v);
+                    }
                     say(out, "Undo".into());
                 }
                 None => say(out, "Nothing to undo".into()),
             },
             Action::Redo => match self.history.redo(|p| m.state().get(p).cloned()) {
-                Some((p, v)) => {
-                    m.set(p, v);
+                Some(step) => {
+                    for (p, v) in step {
+                        m.set(p, v);
+                    }
                     say(out, "Redo".into());
                 }
                 None => say(out, "Nothing to redo".into()),
@@ -324,6 +328,7 @@ impl Console {
                 }
             }
             Action::LimiterDisarm => self.disarm_limiter(m, env, out),
+            Action::DuckUnder(trigger) => self.duck(m, s, trigger, out),
             // Window and bank navigation belongs to the app.
             Action::SelectBank(_)
             | Action::BankStep(_)
@@ -416,6 +421,36 @@ impl Console {
         self.limiter_saved = Some(saved);
         let thr = env.limiter_thr_db.clamp(*crate::limiter::THR_RANGE.start(), *crate::limiter::THR_RANGE.end());
         say(out, format!("Safety limiter on: main LR, threshold {thr:.0} dB"));
+    }
+
+    fn duck(&mut self, m: &Mixer, s: StripId, trigger: StripId, out: &mut Outcome) {
+        use crate::duck::{self, Refusal};
+        let writes = match duck::plan(s, trigger) {
+            Ok(w) => w,
+            Err(Refusal::NotAChannel) => return say(out, "Ducking works on input channels (only they have a gate)".into()),
+            Err(Refusal::BadTrigger) => return say(out, "Duck under another input channel".into()),
+        };
+        let (olds, target, key) = {
+            let st = m.state();
+            let olds: Vec<_> = writes.iter().map(|(p, _)| (*p, st.get(*p).cloned())).collect();
+            (olds, st.name(s), st.name(trigger))
+        };
+        if olds.iter().any(|(_, v)| v.is_none()) {
+            return say(out, "Ducking: mixer still syncing".into());
+        }
+        // One undo step for the whole setup.
+        self.history.record_group(olds);
+        for (p, v) in writes {
+            m.set(p, v);
+        }
+        say(
+            out,
+            format!(
+                "{target} ducks under {key}: gate DUCK, threshold {:.0} dB, {:.0} dB deep (trim them in Dynamics)",
+                duck::THR_DB,
+                duck::RANGE_DB
+            ),
+        );
     }
 
     fn disarm_limiter(&mut self, m: &Mixer, env: &Env, out: &mut Outcome) {
@@ -773,6 +808,37 @@ mod tests {
         assert_eq!(out.flash.as_deref(), Some("Safety limiter off: main compressor restored"));
         assert_eq!(r.mixer.state().get(main(Proc::DynRatio)), Some(&Value::Int(3)));
         assert!(!armed(&r) && !r.console.limiter_restorable());
+    }
+
+    #[test]
+    fn ducking_sets_the_gate_and_undoes_in_one_step() {
+        let mut r = Rig::new();
+        let music = StripId::Ch(3);
+        let gate = |r: &Rig, p| r.mixer.state().get(Param::Proc(music, p)).cloned();
+        let before: Vec<_> = crate::duck::plan(music, CH1).unwrap().iter().map(|(p, _)| r.mixer.state().get(*p).cloned()).collect();
+        r.console.select(music);
+        let out = r.run(vec![Action::DuckUnder(CH1)]);
+        assert!(out.flash.as_deref().is_some_and(|f| f.contains("ducks under")), "{:?}", out.flash);
+        assert_eq!(gate(&r, Proc::GateMode), Some(Value::Int(crate::duck::MODE_DUCK)));
+        assert_eq!(gate(&r, Proc::GateOn), Some(Value::Int(1)));
+        assert_eq!(crate::duck::ducked_under(music, |p| r.mixer.state().get(p).cloned()), Some(CH1));
+        r.run(vec![Action::Undo]);
+        let after: Vec<_> = crate::duck::plan(music, CH1).unwrap().iter().map(|(p, _)| r.mixer.state().get(*p).cloned()).collect();
+        assert_eq!(after, before, "one undo puts the whole gate back");
+    }
+
+    #[test]
+    fn ducking_is_refused_off_channels_and_when_locked() {
+        let mut r = Rig::new();
+        r.console.select(StripId::Bus(1));
+        let out = r.run(vec![Action::DuckUnder(CH1)]);
+        assert_eq!(out.flash.as_deref(), Some("Ducking works on input channels (only they have a gate)"));
+        r.console.select(CH1);
+        assert_eq!(r.run(vec![Action::DuckUnder(CH1)]).flash.as_deref(), Some("Duck under another input channel"));
+        r.console.select(StripId::Ch(2));
+        r.run(vec![Action::ToggleLock]);
+        r.run(vec![Action::DuckUnder(CH1)]);
+        assert_ne!(r.mixer.state().get(Param::Proc(StripId::Ch(2), Proc::GateMode)), Some(&Value::Int(crate::duck::MODE_DUCK)));
     }
 
     #[test]

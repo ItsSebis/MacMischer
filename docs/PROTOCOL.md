@@ -136,4 +136,6 @@ Paths are `<strip prefix><suffix>`. Float values are 0..1 on the wire; scales be
 | | `attack` / `hold` / `release` | as gate |
 | | `filter/f` | as EQ frequency |
 
-Notes: `/lr/dyn/keysrc` does not answer on the XR18 (excluded from the sync set). `/ch/NN/insert/on|sel` are not modelled yet.
+Notes: `/lr/dyn/keysrc` does not answer on the XR18 (excluded from the sync set). Key source values
+(TBD, unverified): assumed 0 = SELF, 1..=16 = Ch01..Ch16 as on the X32 (`meters::keysrc_for_channel`,
+`keysrc_label`); to verify, set a key in X-Air Edit and compare with the gate section's Key picker. `/ch/NN/insert/on|sel` are not modelled yet.

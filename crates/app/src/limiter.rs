@@ -40,21 +40,13 @@ pub fn owns_shape(p: Param) -> bool {
     matches!(p, Param::Proc(StripId::Main, pr) if SHAPE.iter().any(|(q, _)| *q == pr))
 }
 
-fn wire(p: Proc, v: f32) -> Value {
-    if p.is_int() {
-        Value::Int(v as i32)
-    } else {
-        Value::Float(p.scale().map_or(v, |s| s.from_value(v)))
-    }
-}
-
 /// The writes that arm the limiter with threshold `thr_db` (clamped to [`THR_RANGE`]).
 pub fn plan(thr_db: f32) -> Vec<(Param, Value)> {
     let thr = thr_db.clamp(*THR_RANGE.start(), *THR_RANGE.end());
     SHAPE
         .iter()
         .chain(std::iter::once(&(Proc::DynThr, thr)))
-        .map(|&(p, v)| (Param::Proc(StripId::Main, p), wire(p, v)))
+        .map(|&(p, v)| (Param::Proc(StripId::Main, p), p.wire(v)))
         .collect()
 }
 
@@ -63,7 +55,7 @@ pub fn plan(thr_db: f32) -> Vec<(Param, Value)> {
 pub fn is_armed(get: impl Fn(Param) -> Option<Value>) -> bool {
     SHAPE.iter().all(|&(p, v)| {
         let Some(cur) = get(Param::Proc(StripId::Main, p)) else { return false };
-        match (wire(p, v), cur) {
+        match (p.wire(v), cur) {
             (Value::Int(a), Value::Int(b)) => a == b,
             (Value::Float(a), Value::Float(b)) => (a - b).abs() <= 0.01,
             _ => false,
