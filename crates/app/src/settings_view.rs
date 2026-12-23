@@ -122,9 +122,9 @@ fn appearance(ui: &mut egui::Ui, prefs: &mut Prefs, error: Option<&str>) -> bool
 }
 
 fn safety(ui: &mut egui::Ui, prefs: &mut Prefs) -> bool {
-    let before = (prefs.safe_mode, prefs.disable_scroll, prefs.quit_on_close);
+    let before = (prefs.safe_mode, prefs.disable_scroll, prefs.quit_on_close, prefs.limiter_thr_db);
     ui.label(egui::RichText::new("Mode").strong());
-    ui.radio_value(&mut prefs.safe_mode, true, "Safe: scene recall and preset loads need a confirming second click");
+    ui.radio_value(&mut prefs.safe_mode, true, "Safe: scene recall, preset loads and the safety limiter need a confirming second click");
     ui.radio_value(&mut prefs.safe_mode, false, "Simple: no confirmations");
     ui.add_space(10.0);
     ui.label(egui::RichText::new("Scrolling").strong());
@@ -145,5 +145,20 @@ fn safety(ui: &mut egui::Ui, prefs: &mut Prefs) -> bool {
             .size(11.0)
             .color(theme::DIM),
     );
-    before != (prefs.safe_mode, prefs.disable_scroll, prefs.quit_on_close)
+    ui.add_space(10.0);
+    ui.label(egui::RichText::new("Safety limiter").strong());
+    let mut thr = prefs.limiter_thr();
+    if ui.add(egui::Slider::new(&mut thr, crate::limiter::THR_RANGE).step_by(1.0).suffix(" dB").text("threshold")).changed() {
+        prefs.limiter_thr_db = Some(thr);
+    }
+    ui.label(
+        egui::RichText::new(
+            "Main → Dynamics → \"Safety limiter\" sets the main compressor to peak, 100:1, fastest attack at this threshold, \
+             and turning it off restores your settings. Not a brickwall: the first transient can pass, and inputs clipping \
+             at the preamp are not caught. Applies the next time it is turned on.",
+        )
+        .size(11.0)
+        .color(theme::DIM),
+    );
+    before != (prefs.safe_mode, prefs.disable_scroll, prefs.quit_on_close, prefs.limiter_thr_db)
 }

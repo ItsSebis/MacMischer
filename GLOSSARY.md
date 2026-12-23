@@ -50,6 +50,10 @@ _Avoid_: snapshot, memory
 A named, saved set of one Strip's processing settings that can be loaded onto another Strip.
 _Avoid_: template
 
+**Safety limiter**:
+The main LR compressor set to act as a near-limiter (peak, 100:1, fastest attack); turning it off restores the compressor settings it replaced.
+_Avoid_: brickwall, clip protection
+
 **A/B compare**:
 Switching one Strip between two held snapshots of its processing to compare them.
 _Avoid_: toggle compare

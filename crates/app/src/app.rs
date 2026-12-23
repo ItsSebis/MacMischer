@@ -289,6 +289,7 @@ impl App {
             bank_strips: &bank.strips,
             level_bus: bank.bus,
             safe_mode: self.session.prefs.safe_mode,
+            limiter_thr_db: self.session.prefs.limiter_thr(),
             now: Instant::now(),
         };
         let out = self.console.apply(m, &env, batch.drain(..));
@@ -597,6 +598,8 @@ impl eframe::App for App {
             rta_on: &mut self.rta_on,
             rta: &self.rta_trace,
             rta_shown: false,
+            limiter_on: crate::limiter::is_armed(|p| st.get(p).cloned()),
+            limiter_restorable: self.console.limiter_restorable(),
         };
 
         egui::Panel::top("status").show(ui, |ui| {
@@ -624,6 +627,14 @@ impl eframe::App for App {
                         mixer.resync();
                     }
                 });
+                if c.limiter_on {
+                    let badge = egui::Button::new(egui::RichText::new("LIM").strong().color(theme::ACCENT)).small();
+                    let hover = "Safety limiter on the main LR compressor. Click to open it (Main → Dynamics).";
+                    if ui.add(badge).on_hover_text(hover).clicked() {
+                        c.actions.push(Action::Select(StripId::Main));
+                        c.actions.push(Action::SetView(views::DetailView::Dynamics));
+                    }
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Lock + mode
                     let lock_txt = if locked {
@@ -792,6 +803,28 @@ impl eframe::App for App {
             match answer {
                 Some(true) => actions.push(Action::PresetLoadConfirmed(pl.name.clone())),
                 Some(false) => self.console.cancel_pending_load(),
+                None => {}
+            }
+        }
+        if self.console.pending_limiter() {
+            let mut answer = None;
+            egui::Window::new("Safety limiter").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(&ctx, |ui| {
+                ui.label(format!(
+                    "Set the main LR compressor to a limiter (peak, 100:1, threshold {:.0} dB)?\nTurning it off restores the current settings.",
+                    self.session.prefs.limiter_thr()
+                ));
+                ui.horizontal(|ui| {
+                    if ui.button("Turn on").clicked() {
+                        answer = Some(true);
+                    }
+                    if ui.button("Cancel").clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+            match answer {
+                Some(true) => actions.push(Action::LimiterArmConfirmed),
+                Some(false) => self.console.cancel_pending_limiter(),
                 None => {}
             }
         }
