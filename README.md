@@ -64,6 +64,22 @@ The icon source is `assets/icon/icon.svg`; regenerate PNGs with `cargo run -p ic
   behind the EQ curve (display only, -100..0 dB). Subscribed only while shown (switching off just stops renewing; the mixer stops streaming within ~10 s). The blob layout and band
   frequencies are unverified against hardware; the analysed source is chosen on the mixer.
 
+## Hardware knob (`xair-knob`, in progress)
+
+A headless client that lets one rotary encoder control one fader or send, without MacMischer
+running (target: a Raspberry Pi; design in docs/KNOB.md once merged). For now input comes from
+the terminal:
+
+```sh
+cargo run -p xair-knob -- --mock                 # fake mixer; type + / - / p / h and Enter
+cargo run -p xair-knob -- --example > knob.toml  # starting config
+cargo run -p xair-knob -- --config knob.toml     # real mixer (name or ip in the config)
+```
+
+Targets use the console's names: `"B3"`, `"5"`, `"LR"`, a send `"5 > B1"`. One detent = `step_db`
+(faster spins take bigger steps), capped at `max_db`; below `floor_db` is off. Press mutes (a send:
+drops to off and back), a long press goes to `home_db`.
+
 ## Layout
 
 ```
@@ -71,5 +87,6 @@ crates/xair-proto  OSC protocol model (params, fader law, meters, routing codes)
 crates/xair-core   network thread: sync, keepalive, coalescing, reconnect, state mirror
 crates/xair-mock   in-process fake XR18 for tests
 crates/app         egui application
+crates/knob        xair-knob: headless hardware volume knob (rotary encoder → one fader or send)
 docs/PLAN.md       plan + progress log      docs/PROTOCOL.md  verified protocol notes
 ```

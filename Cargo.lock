@@ -5231,6 +5231,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "xair-knob"
+version = "0.1.5"
+dependencies = [
+ "serde",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "xair-core",
+ "xair-mock",
+ "xair-proto",
+]
+
+[[package]]
 name = "xair-mock"
 version = "0.1.5"
 dependencies = [

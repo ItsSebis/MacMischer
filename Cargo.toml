@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/xair-proto", "crates/xair-core", "crates/xair-mock", "crates/app", "crates/xair-remote", "tools/icon-gen"]
+members = ["crates/xair-proto", "crates/xair-core", "crates/xair-mock", "crates/app", "crates/xair-remote", "crates/knob", "tools/icon-gen"]
 
 [workspace.package]
 version = "0.1.5"
