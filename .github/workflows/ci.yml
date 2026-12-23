@@ -32,7 +32,7 @@ jobs:
               - "!**/*.md"
               - "!ios/**"
             ios:
-              - "ios/**"
+              - "{ios/**,.github/workflows/ci.yml}"
 
   test:
     needs: changes
@@ -40,11 +40,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runners are often unavailable for long stretches ("capacity constraints for macOS
-        # arm64"), which held pull requests for hours. Pull requests test on Linux and Windows;
-        # every push to main also tests on macOS.
-        os: ${{ fromJSON(github.event_name == 'push' && '["macos-latest","windows-latest","ubuntu-22.04"]' || '["windows-latest","ubuntu-22.04"]') }}
-    runs-on: ${{ matrix.os }}
+        # GitHub's macOS runners are often unavailable for long stretches ("capacity constraints
+        # for macOS arm64"), which held pull requests for hours. The repo variable MAC_RUNNER
+        # (a JSON label list, e.g. ["self-hosted","macmischer"]) sends macOS jobs to our own Mac
+        # instead, but only for pushes and pull requests from this repo's branches, never forks.
+        # Without it, pull requests test on Linux and Windows and only pushes to main add macOS.
+        os: ${{ fromJSON((github.event_name == 'push' || (vars.MAC_RUNNER != '' && github.event.pull_request.head.repo.full_name == github.repository)) && '["macos-latest","windows-latest","ubuntu-22.04"]' || '["windows-latest","ubuntu-22.04"]') }}
+    runs-on: ${{ matrix.os == 'macos-latest' && vars.MAC_RUNNER != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.MAC_RUNNER) || matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -61,13 +63,14 @@ jobs:
   ios:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
-    runs-on: macos-latest
+    # Same rule as the macOS tests above: our own Mac when MAC_RUNNER is set and the code is ours.
+    runs-on: ${{ vars.MAC_RUNNER != '' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.MAC_RUNNER) || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Generate the Xcode project
         run: |
-          brew install xcodegen
+          command -v xcodegen || brew install xcodegen
           cd ios && xcodegen
       - name: Test on a simulator
         run: |
@@ -78,7 +81,7 @@ jobs:
           echo "Simulator: $DEVICE"
           cd ios
           xcodebuild -project MacMischerRemote.xcodeproj -scheme MacMischerRemote \
-            -destination "platform=iOS Simulator,name=$DEVICE" \
+            -destination "platform=iOS Simulator,name=$DEVICE" -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO test > test.log 2>&1 || { tail -80 test.log; exit 1; }
           grep -E "Executed [0-9]+ tests" test.log | tail -1
 
