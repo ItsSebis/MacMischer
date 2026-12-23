@@ -51,6 +51,12 @@ pub enum Action {
     /// Restore the strip values overwritten by the last preset load.
     PresetUndo,
     SetView(crate::views::DetailView),
+    /// Turn the safety limiter on the main LR compressor on (asks first in Safe mode).
+    LimiterArm,
+    /// Turn it on after the Safe-mode prompt was confirmed.
+    LimiterArmConfirmed,
+    /// Turn it off, restoring the compressor settings it replaced.
+    LimiterDisarm,
 }
 
 /// Fader position after moving by `db`, always at least one mixer step in that direction.
@@ -107,7 +113,10 @@ impl Action {
             | Action::PresetLoad(_)
             | Action::PresetDelete(_)
             | Action::PresetLoadConfirmed(_)
-            | Action::PresetUndo => false,
+            | Action::PresetUndo
+            | Action::LimiterArm
+            | Action::LimiterArmConfirmed
+            | Action::LimiterDisarm => false,
         }
     }
 }

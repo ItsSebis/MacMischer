@@ -1,3 +1,5 @@
+# Runs only what a change can break, and reports one check, `ci-ok`, for branch rules and
+# auto-merge to require (the jobs it sums up may be skipped by path, which a rule can't require).
 name: ci
 
 on:
@@ -5,13 +7,45 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push to the same pull request makes the older run pointless.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      ios: ${{ steps.filter.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          # A file counts for a filter when it matches every pattern of it.
+          predicate-quantifier: every
+          filters: |
+            # Anything but docs, Markdown and the iOS app (assets/ and web/ are compiled in).
+            rust:
+              - "!docs/**"
+              - "!**/*.md"
+              - "!ios/**"
+            ios:
+              - "ios/**"
+
   test:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || github.event_name == 'push'
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-22.04]
+        # macOS runners are often unavailable for long stretches ("capacity constraints for macOS
+        # arm64"), which held pull requests for hours. Pull requests test on Linux and Windows;
+        # every push to main also tests on macOS.
+        os: ${{ fromJSON(github.event_name == 'push' && '["macos-latest","windows-latest","ubuntu-22.04"]' || '["windows-latest","ubuntu-22.04"]') }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -23,3 +57,41 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
       - run: cargo clippy --workspace --all-targets
       - run: cargo test --workspace
+
+  ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen
+      - name: Test on a simulator
+        run: |
+          xcodebuild -version
+          # Runner images change their simulators; take the first available iPhone.
+          DEVICES=$(xcrun simctl list devices available)
+          DEVICE=$(grep -m1 -oE 'iPhone[^(]*' <<< "$DEVICES" | sed 's/ *$//')
+          echo "Simulator: $DEVICE"
+          cd ios
+          xcodebuild -project MacMischerRemote.xcodeproj -scheme MacMischerRemote \
+            -destination "platform=iOS Simulator,name=$DEVICE" \
+            CODE_SIGNING_ALLOWED=NO test > test.log 2>&1 || { tail -80 test.log; exit 1; }
+          grep -E "Executed [0-9]+ tests" test.log | tail -1
+
+  # The one check to require. Skipped jobs are fine; failed or cancelled ones are not.
+  ci-ok:
+    needs: [changes, test, ios]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done
