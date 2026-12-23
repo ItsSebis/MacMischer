@@ -32,7 +32,7 @@ jobs:
               - "!**/*.md"
               - "!ios/**"
             ios:
-              - "{ios/**,.github/workflows/ci.yml}"
+              - "ios/**"
 
   test:
     needs: changes
