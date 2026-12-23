@@ -89,6 +89,11 @@ numbering as the RTA source, 0 = self, then channels; unverified). Add a `keysrc
 
 **Tests:** a pure plan function, a mock round-trip, refusal on non-channel strips.
 
+**Status (2026-12-23):** built: `duck.rs` (plan, `ducked_under`), `Action::DuckUnder` (one undo step
+via `History::record_group`, refused under Lock and off input channels), gate section: Key picker,
+"Duck under…" menu, "Ducks under …" note. Mock-tested. Open: the key-source numbering on hardware
+(see PROTOCOL.md), then a listen test with a real mic and music.
+
 ## P3 Gain-staging helper and clip markers
 
 **Goal:** catch input clipping and badly staged gains at soundcheck, and make clips during the show

@@ -57,6 +57,8 @@ pub enum Action {
     LimiterArmConfirmed,
     /// Turn it off, restoring the compressor settings it replaced.
     LimiterDisarm,
+    /// Duck the selected input channel under another one (its gate in DUCK mode, keyed by it).
+    DuckUnder(StripId),
 }
 
 /// Fader position after moving by `db`, always at least one mixer step in that direction.
@@ -116,7 +118,8 @@ impl Action {
             | Action::PresetUndo
             | Action::LimiterArm
             | Action::LimiterArmConfirmed
-            | Action::LimiterDisarm => false,
+            | Action::LimiterDisarm
+            | Action::DuckUnder(_) => false,
         }
     }
 }

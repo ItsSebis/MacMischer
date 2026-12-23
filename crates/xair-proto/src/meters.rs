@@ -79,6 +79,22 @@ pub fn rta_source_label(v: i32) -> Option<String> {
     })
 }
 
+/// Gate/compressor key source (`/ch/NN/gate/keysrc`, `/dyn/keysrc`) for input channel `n` (1..=16).
+/// UNVERIFIED on hardware: assumed 0 = the channel itself (SELF), then 1..=16 = Ch01..Ch16, as on
+/// the X32. Check with X-Air Edit (set a key there, read it here) and fix only these two functions.
+pub fn keysrc_for_channel(n: u8) -> i32 {
+    i32::from(n)
+}
+
+/// Label of a key source value (see [`keysrc_for_channel`]); `None` for values not mapped yet.
+pub fn keysrc_label(v: i32) -> Option<String> {
+    Some(match v {
+        0 => "Self".into(),
+        1..=16 => format!("Ch{v:02}"),
+        _ => return None,
+    })
+}
+
 /// Build a blob (used by the mock mixer and tests).
 pub fn encode(db: &[f32]) -> Vec<u8> {
     let mut v = (db.len() as i32).to_le_bytes().to_vec();
@@ -161,6 +177,15 @@ mod tests {
     fn malformed() {
         assert_eq!(parse(&[1, 0]), None);
         assert_eq!(parse(&[5, 0, 0, 0, 1, 2]), None);
+    }
+
+    #[test]
+    fn key_sources_round_trip() {
+        assert_eq!(keysrc_label(0).as_deref(), Some("Self"));
+        for n in 1..=16u8 {
+            assert_eq!(keysrc_label(keysrc_for_channel(n)), Some(format!("Ch{n:02}")));
+        }
+        assert_eq!(keysrc_label(17), None);
     }
 
     #[test]

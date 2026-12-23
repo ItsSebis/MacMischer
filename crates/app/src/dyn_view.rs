@@ -105,6 +105,48 @@ fn combo(ui: &mut Ui, c: &mut Ctx, s: StripId, p: Proc, items: &[String], width:
     }
 }
 
+/// Gate key source: the channel itself or another input channel (numbering unverified, see
+/// `xair_proto::meters::keysrc_for_channel`).
+fn key_combo(ui: &mut Ui, c: &mut Ctx, s: StripId) {
+    use xair_proto::meters::{keysrc_for_channel, keysrc_label};
+    let cur = c.st.proc_i(s, Proc::GateKeySrc);
+    let mut sel = cur;
+    small_label(ui, "Key");
+    egui::ComboBox::from_id_salt(egui::Id::unique(("gate-key", s)))
+        .width(56.0)
+        .selected_text(keysrc_label(cur).unwrap_or_else(|| format!("#{cur}")))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut sel, 0, "Self");
+            for n in 1..=16u8 {
+                let v = keysrc_for_channel(n);
+                ui.selectable_value(&mut sel, v, format!("Ch{n:02} {}", c.st.name(StripId::Ch(n))));
+            }
+        })
+        .response
+        .on_hover_text("What opens (or, in DUCK mode, triggers) this gate");
+    if sel != cur {
+        set_i(c, s, Proc::GateKeySrc, sel);
+    }
+}
+
+/// "Duck under…": set this channel's gate up to dip it while another channel has signal.
+fn duck_menu(ui: &mut Ui, c: &mut Ctx, s: StripId) {
+    ui.menu_button("Duck under…", |ui| {
+        ui.label(RichText::new("Lower this channel while… has signal").size(11.0).color(theme::DIM));
+        for n in (1..=16u8).map(StripId::Ch).filter(|&t| t != s) {
+            if ui.button(c.st.name(n)).clicked() {
+                c.actions.push(Action::DuckUnder(n));
+                ui.close();
+            }
+        }
+    })
+    .response
+    .on_hover_text(
+        "Gate in DUCK mode keyed by the chosen channel: threshold -40 dB, 10 dB deep, release 0.8 s. \
+         Ducking at the gate lowers this channel in every bus it feeds. One undo step.",
+    );
+}
+
 fn strs(a: &[&str]) -> Vec<String> {
     a.iter().map(|x| x.to_string()).collect()
 }
@@ -155,7 +197,18 @@ fn gate_section(ui: &mut Ui, c: &mut Ctx, s: StripId, w: f32, titled: bool) {
             on_toggle(ui, c, s, Proc::GateOn, "On");
             small_label(ui, "Mode");
             combo(ui, c, s, Proc::GateMode, &strs(&GATE_MODES), 60.0);
+            if let StripId::Ch(_) = s {
+                key_combo(ui, c, s);
+                duck_menu(ui, c, s);
+            }
         });
+        if let Some(key) = crate::duck::ducked_under(s, |p| c.st.get(p).cloned()) {
+            ui.label(
+                RichText::new(format!("Ducks under {}: lowered in every bus it feeds, not only LR", c.st.name(key)))
+                    .size(11.0)
+                    .color(theme::ACCENT),
+            );
+        }
         let bw = bar_w_for(w);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
