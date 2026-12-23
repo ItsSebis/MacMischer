@@ -153,6 +153,8 @@ final class AppModel {
     }
 
     func open(page index: Int) {
+        // onAppear can fire again for the page already shown.
+        if openPage == index, page?.index == index { return }
         closePage()
         openPage = index
         if let s = server {
@@ -162,8 +164,10 @@ final class AppModel {
         send(.open(page: index))
     }
 
-    /// The operator went back to the page list.
-    func leavePage() {
+    /// The operator went back to the page list from page `index`. SwiftUI reports that only after
+    /// the back animation, so another page may already be open: then this is stale and ignored.
+    func leavePage(_ index: Int) {
+        guard openPage == nil || openPage == index else { return }
         // A page torn down because the connection ended is still the page to come back to.
         if case .connected(let s) = phase {
             openPage = nil
@@ -452,11 +456,16 @@ final class AppModel {
                 // The open page may have changed or gone: the server sends it again when reopened.
                 closePage()
             }
+        // The server answers an open with the page, then its state, in order. Until the page we
+        // asked for arrives, state and meters are still the previous page's (they carry no index).
         case .page(let p):
+            guard p.index == openPage else { return }
             page = p
         case .state(let st):
+            guard page != nil else { return }
             merge(st)
         case .meters(let m):
+            guard page != nil else { return }
             feedMeters(m)
         case .error(let msg):
             if msg == "too many attempts" {

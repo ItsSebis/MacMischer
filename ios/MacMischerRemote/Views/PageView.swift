@@ -42,7 +42,7 @@ struct PageView: View {
             UIApplication.shared.isIdleTimerDisabled = keepScreenOn // a mixer page must not dim mid-song
         }
         .onDisappear {
-            model.leavePage()
+            model.leavePage(index)
             UIApplication.shared.isIdleTimerDisabled = false
         }
         .onChange(of: keepScreenOn) { _, on in UIApplication.shared.isIdleTimerDisabled = on }

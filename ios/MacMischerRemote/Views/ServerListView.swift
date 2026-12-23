@@ -48,6 +48,9 @@ struct ServerListView: View {
                     }
                 }
             }
+            // Directly on the list: placed after .toolbar, the Settings sheet opened from the
+            // toolbar inherited it and pulling down there refreshed instead of closing the sheet.
+            .refreshable { model.scan() }
             .navigationTitle("Mixer")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { SettingsButton() }
@@ -56,7 +59,6 @@ struct ServerListView: View {
                         .disabled(model.scanning)
                 }
             }
-            .refreshable { model.scan() }
         }
     }
 }
