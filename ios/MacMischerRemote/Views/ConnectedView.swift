@@ -8,6 +8,14 @@ struct ConnectedView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                if model.reconnecting {
+                    Section {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text("Reconnecting…").foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 Section {
                     ForEach(Array(model.pages.enumerated()), id: \.offset) { i, p in
                         NavigationLink(value: i) { Text(p.name) }
@@ -29,8 +37,12 @@ struct ConnectedView: View {
                 PageView(index: i)
             }
             .onAppear {
-                // Debug hook: MM_PAGE=<index> opens that page right away.
-                if path.isEmpty, let i = ProcessInfo.processInfo.environment["MM_PAGE"].flatMap(Int.init), model.pages.indices.contains(i) {
+                // Straight to the only page, or the one left open last time.
+                // Debug hook: MM_PAGE=<index> picks the page instead.
+                guard path.isEmpty else { return }
+                if let i = ProcessInfo.processInfo.environment["MM_PAGE"].flatMap(Int.init), model.pages.indices.contains(i) {
+                    path = [i]
+                } else if let i = model.startPage {
                     path = [i]
                 }
             }

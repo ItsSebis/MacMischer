@@ -16,6 +16,7 @@ struct MacMischerRemoteApp: App {
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         @Bindable var model = model
@@ -27,6 +28,11 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: needsPin) { PinView() }
+        .onChange(of: scenePhase) { _, p in
+            // .inactive (Control Center, a call banner) keeps the socket.
+            if p == .background { model.scene(active: false) }
+            if p == .active { model.scene(active: true) }
+        }
         .alert("Mixer", isPresented: hasMessage, presenting: model.message) { _ in
             Button("OK") { model.message = nil }
         } message: { Text($0) }
