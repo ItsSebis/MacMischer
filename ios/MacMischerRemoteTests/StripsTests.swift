@@ -56,6 +56,35 @@ final class MeterTests: XCTestCase {
         p.feed(-30, now: t0.addingTimeInterval(1.2))
         XCTAssertEqual(p.shown(now: t0.addingTimeInterval(1.2)), 0.5, accuracy: 1e-9, "a lower level takes over after the hold")
     }
+
+    func testGlideRisesOverOneUpdateAndFallsSteadily() {
+        let t0 = Date(timeIntervalSince1970: 1000)
+        func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
+        var g = MeterGlide()
+        g.feed(-20, now: t0)                                   // from the floor (-90)
+        XCTAssertEqual(g.value(at: t0), -90, accuracy: 1e-3, "no jump")
+        XCTAssertEqual(g.value(at: at(0.05)), -55, accuracy: 1e-3, "halfway after half the attack")
+        XCTAssertEqual(g.value(at: at(0.1)), -20, accuracy: 1e-3, "there after one update interval")
+        XCTAssertEqual(g.value(at: at(0.3)), -20, accuracy: 1e-3, "and stays")
+
+        g.feed(-40, now: at(0.3))                              // falls at 36 dB/s
+        XCTAssertEqual(g.value(at: at(0.4)), -23.6, accuracy: 1e-3)
+        XCTAssertEqual(g.value(at: at(1.0)), -40, accuracy: 1e-3, "stops at the new value")
+
+        g.feed(-60, now: at(1.0))
+        g.feed(-10, now: at(1.1))                              // rises again from mid-fall (-43.6)
+        XCTAssertEqual(g.value(at: at(1.1)), -43.6, accuracy: 1e-3, "continues from where the bar is")
+        XCTAssertEqual(g.value(at: at(1.2)), -10, accuracy: 1e-3)
+    }
+
+    @MainActor
+    func testMetersFeedTheGlidesAndClearWithThePage() {
+        let model = AppModel()
+        model.feedMeters(["1": -12], now: Date(timeIntervalSince1970: 1000))
+        XCTAssertEqual(model.glides["1"]?.value(at: Date(timeIntervalSince1970: 1001)) ?? 0, -12, accuracy: 1e-6)
+        model.closePage()
+        XCTAssertTrue(model.glides.isEmpty)
+    }
 }
 
 @MainActor

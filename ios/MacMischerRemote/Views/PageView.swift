@@ -226,10 +226,12 @@ struct MeterView: View {
     let id: String
 
     var body: some View {
+        // Redrawn every frame so the bar glides between the ~10 Hz updates.
+        TimelineView(.animation(minimumInterval: 1.0 / 60)) { tl in
         GeometryReader { geo in
-            let db = model.meters[id] ?? -90
+            let db = model.glides[id]?.value(at: tl.date) ?? MeterGlide.floor
             let f = PeakHold.fraction(db)
-            let peak = model.peak(of: id)
+            let peak = model.peak(of: id, now: tl.date)
             ZStack(alignment: .bottom) {
                 RoundedRectangle(cornerRadius: 3).fill(Palette.meterBack)
                 Rectangle().fill(color(MeterLevel(db: db)))
@@ -241,6 +243,7 @@ struct MeterView: View {
                 }
             }
             .clipShape(.rect(cornerRadius: 3))
+        }
         }
         .frame(width: 12)
         .padding(.vertical, 14)
