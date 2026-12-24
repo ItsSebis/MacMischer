@@ -92,20 +92,47 @@ impl Show {
         Ok(())
     }
 
-    pub fn import_banks(&mut self, other: &Show) {
+    /// Append `other`'s banks and remote pages; a name already taken gets " (2)", " (3)", ….
+    /// Remote settings (port, PIN, on/off) stay as they are.
+    pub fn import_from(&mut self, other: &Show) {
         for b in &other.banks {
-            let mut bank = b.clone();
-            if self.banks.iter().any(|x| x.name == bank.name) {
-                let base = bank.name.clone();
-                let mut n = 2;
-                while self.banks.iter().any(|x| x.name == format!("{base} ({n})")) {
-                    n += 1;
-                }
-                bank.name = format!("{base} ({n})");
-            }
-            self.banks.push(bank);
+            let name = free_name(&b.name, |n| self.banks.iter().any(|x| x.name == n));
+            self.banks.push(Bank { name, ..b.clone() });
+        }
+        for p in &other.remote.pages {
+            let name = free_name(&p.name, |n| self.remote.pages.iter().any(|x| x.name == n));
+            self.remote.pages.push(xair_remote::PageConfig { name, ..p.clone() });
         }
     }
+}
+
+/// `base`, or `base (2)`, `base (3)`, … — the first one `taken` refuses.
+fn free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(base) {
+        return base.to_string();
+    }
+    (2..).map(|n| format!("{base} ({n})")).find(|n| !taken(n)).expect("unbounded")
+}
+
+/// Write `show` to a file meant for another computer: banks and remote pages, but not this
+/// computer's remote settings (on/off, port, PIN), so the PIN does not travel in plain text.
+pub fn export_file(show: &Show, to: &Path) -> Result<(), ShowError> {
+    let remote = xair_remote::RemoteConfig { pages: show.remote.pages.clone(), ..Default::default() };
+    Show { remote, ..show.clone() }.save(to)
+}
+
+/// Copy a show file from elsewhere (another computer) into `dir`. An existing show is never
+/// overwritten: a name already in use gets " (2)", " (3)", …. The remote settings (on/off, port,
+/// PIN) are `local`'s, not the file's, so opening it does not change how the web remote runs here.
+/// Returns the show and its new path.
+pub fn import_file(dir: &Path, from: &Path, local: &xair_remote::RemoteConfig) -> Result<(Show, PathBuf), ShowError> {
+    let mut show = Show::load(from)?;
+    show.remote = xair_remote::RemoteConfig { pages: show.remote.pages, ..local.clone() };
+    let names: Vec<String> = list_shows(dir).into_iter().map(|(n, _)| n).collect();
+    show.name = free_name(&show.name, |n| names.iter().any(|x| x == n));
+    let path = unique_path(dir, &show.name);
+    show.save(&path)?;
+    Ok((show, path))
 }
 
 pub fn shows_dir() -> PathBuf {
@@ -214,11 +241,73 @@ mod tests {
         let mut a = Show::default_show();
         let b = Show::default_show();
         let n = a.banks.len();
-        a.import_banks(&b);
-        a.import_banks(&b);
+        a.import_from(&b);
+        a.import_from(&b);
         assert_eq!(a.banks.len(), n * 3);
         assert_eq!(a.banks[n].name, format!("{} (2)", a.banks[0].name));
         assert_eq!(a.banks[2 * n].name, format!("{} (3)", a.banks[0].name));
+    }
+
+    #[test]
+    fn import_brings_remote_pages_but_not_remote_settings() {
+        use xair_remote::PageConfig;
+        let mut a = Show::default_show();
+        a.remote.pin = "1111".into();
+        a.remote.pages.push(PageConfig::new("Band", vec![StripId::Ch(1)], None));
+        let mut b = Show::default_show();
+        b.remote.pin = "2222".into();
+        b.remote.enabled = true;
+        b.remote.pages.push(PageConfig::new("Band", vec![StripId::Ch(2)], Some(SendTo::Bus(1))));
+        b.remote.pages.push(PageConfig::new("Drums", vec![StripId::Ch(3)], None));
+        a.import_from(&b);
+        let names: Vec<_> = a.remote.pages.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Band", "Band (2)", "Drums"]);
+        assert_eq!(a.remote.pages[1].bus, Some(SendTo::Bus(1)));
+        assert_eq!((a.remote.pin.as_str(), a.remote.enabled), ("1111", false));
+    }
+
+    #[test]
+    fn import_file_copies_into_the_shows_folder_without_overwriting() {
+        let elsewhere = tempfile::tempdir().unwrap();
+        let shows = tempfile::tempdir().unwrap();
+        let mut gig = Show::default_show();
+        gig.name = "Gig".into();
+        gig.remote.pages.push(xair_remote::PageConfig::new("Mon", vec![StripId::Ch(4)], Some(SendTo::Bus(2))));
+        let exported = elsewhere.path().join("whatever.toml");
+        gig.save(&exported).unwrap();
+        let local = xair_remote::RemoteConfig::default();
+        let (show, path) = import_file(shows.path(), &exported, &local).unwrap();
+        assert_eq!((show.clone(), path.clone()), (gig.clone(), path_for(shows.path(), "Gig")));
+        assert_eq!(Show::load(&path).unwrap(), gig);
+
+        let (again, path2) = import_file(shows.path(), &exported, &local).unwrap();
+        assert_eq!(again.name, "Gig (2)");
+        assert_ne!(path2, path);
+        assert_eq!(again.remote.pages, gig.remote.pages);
+        assert_eq!(Show::load(&path).unwrap().name, "Gig", "existing show untouched");
+
+        std::fs::write(elsewhere.path().join("bad.toml"), "nope [").unwrap();
+        assert!(import_file(shows.path(), &elsewhere.path().join("bad.toml"), &local).is_err());
+    }
+
+    #[test]
+    fn remote_settings_stay_on_their_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut a = Show::default_show();
+        a.remote.enabled = true;
+        a.remote.port = 9000;
+        a.remote.pin = "0000".into();
+        a.remote.pages.push(xair_remote::PageConfig::new("Mon", vec![StripId::Ch(1)], None));
+        let file = dir.path().join("out/a.toml");
+        export_file(&a, &file).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains("0000") && !text.contains("9000"), "{text}");
+
+        let here = xair_remote::RemoteConfig { enabled: false, port: 8100, pin: "1234".into(), pages: vec![] };
+        let (b, _) = import_file(&dir.path().join("shows"), &file, &here).unwrap();
+        assert_eq!((b.remote.enabled, b.remote.port, b.remote.pin.as_str()), (false, 8100, "1234"));
+        assert_eq!(b.remote.pages, a.remote.pages);
+        assert_eq!(b.banks, a.banks);
     }
 
     #[test]

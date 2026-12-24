@@ -46,7 +46,7 @@ The icon source is `assets/icon/icon.svg`; regenerate PNGs with `cargo run -p ic
 ## Concepts
 
 - **Fader banks**: any strips in any order; a bank can be bound to a bus (sends-on-fader monitor mix) and can use position numbering. Double-click a bank tab to edit.
-- **Shows**: banks are saved per show (TOML, autosaved). Show menu: new / copy / import banks / rename / open folder.
+- **Shows**: banks are saved per show (TOML, autosaved). Show menu: new / copy / add banks & remote pages from another show or file / rename / open folder. **Export show to file…** and **Import show file…** move a whole setup (banks and remote pages) to another computer; an import opens as a new show and never replaces one. The remote's on/off, port and PIN stay on their computer (not exported, not imported).
 - **Safety**: *Safe* mode asks before scene recall; *Lock* lets only mutes, solo and the main fader through.
 - **Safety limiter** (Main → Dynamics, "Safety limiter"): sets the main LR compressor to peak detection, 100:1,
   fastest attack at a threshold from Settings → Safety (default -3 dB); turning it off restores the settings it

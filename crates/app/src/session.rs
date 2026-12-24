@@ -26,7 +26,14 @@ pub struct Session {
 enum Op {
     Open(PathBuf),
     New { from_current: bool },
+    /// Merge another show's banks and remote pages into this one.
     Import(PathBuf),
+    /// Pick a file and merge it like `Import`.
+    ImportFromFile,
+    /// Pick a show file (e.g. from another computer) and open it as a new show.
+    OpenFile,
+    /// Save the open show (banks and remote pages) to a file of the operator's choosing.
+    Export,
     Rename,
     RevealFolder,
 }
@@ -139,7 +146,19 @@ impl Session {
                 }
             });
             ui.separator();
-            ui.menu_button("Import banks from", |ui| {
+            ui.label(egui::RichText::new("MOVE TO ANOTHER COMPUTER").size(10.0).color(theme::DIM));
+            if ui.button("Export show to file…").on_hover_text("Banks and remote pages, as one .toml file (not the remote's port or PIN)").clicked() {
+                op = Some(Op::Export);
+            }
+            if ui.button("Import show file…").on_hover_text("Opens it as a new show; nothing here is replaced, the remote keeps this computer's port and PIN").clicked() {
+                op = Some(Op::OpenFile);
+            }
+            ui.separator();
+            ui.menu_button("Add banks & pages from", |ui| {
+                if ui.button("File…").clicked() {
+                    op = Some(Op::ImportFromFile);
+                }
+                ui.separator();
                 for (name, path) in &shows {
                     if *path != self.path && ui.button(name).clicked() {
                         op = Some(Op::Import(path.clone()));
@@ -188,11 +207,34 @@ impl Session {
             Op::Import(path) => match Show::load(&path) {
                 Ok(other) => {
                     let mut cur = self.to_show();
-                    cur.import_banks(&other);
+                    cur.import_from(&other);
                     self.banks = BankSet::new(cur.banks, self.banks.index());
+                    self.remote.pages = cur.remote.pages;
                 }
                 Err(e) => self.error = Some(format!("Could not import: {e}")),
             },
+            Op::ImportFromFile => {
+                if let Some(path) = show_file_dialog().pick_file() {
+                    self.run(Op::Import(path));
+                }
+            }
+            Op::OpenFile => {
+                let Some(from) = show_file_dialog().pick_file() else { return };
+                match show::import_file(&dir, &from, &self.remote) {
+                    Ok((s, path)) => self.switch_to(path, s),
+                    Err(e) => self.error = Some(format!("Could not import show: {e}")),
+                }
+            }
+            Op::Export => {
+                let file = show::path_for(std::path::Path::new(""), &self.name);
+                let Some(to) = show_file_dialog().set_file_name(file.to_string_lossy()).save_file() else {
+                    return;
+                };
+                match show::export_file(&self.to_show(), &to) {
+                    Ok(()) => self.error = None,
+                    Err(e) => self.error = Some(format!("Export failed: {e}")),
+                }
+            }
             Op::Rename => {
                 let name = self.rename.trim().to_string();
                 if name.is_empty() || name == self.name {
@@ -222,5 +264,14 @@ impl Session {
                 }
             }
         }
+    }
+}
+
+/// Native open/save dialog for show files (.toml), starting in the user's documents folder.
+fn show_file_dialog() -> rfd::FileDialog {
+    let d = rfd::FileDialog::new().add_filter("MacMischer show", &["toml"]);
+    match directories::UserDirs::new().and_then(|u| u.document_dir().map(|p| p.to_path_buf())) {
+        Some(docs) => d.set_directory(docs),
+        None => d,
     }
 }
