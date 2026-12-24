@@ -147,10 +147,10 @@ impl Session {
             });
             ui.separator();
             ui.label(egui::RichText::new("MOVE TO ANOTHER COMPUTER").size(10.0).color(theme::DIM));
-            if ui.button("Export show to file…").on_hover_text("Banks and remote pages, as one .toml file").clicked() {
+            if ui.button("Export show to file…").on_hover_text("Banks and remote pages, as one .toml file (not the remote's port or PIN)").clicked() {
                 op = Some(Op::Export);
             }
-            if ui.button("Import show file…").on_hover_text("Opens it as a new show; nothing here is replaced").clicked() {
+            if ui.button("Import show file…").on_hover_text("Opens it as a new show; nothing here is replaced, the remote keeps this computer's port and PIN").clicked() {
                 op = Some(Op::OpenFile);
             }
             ui.separator();
@@ -220,7 +220,7 @@ impl Session {
             }
             Op::OpenFile => {
                 let Some(from) = show_file_dialog().pick_file() else { return };
-                match show::import_file(&dir, &from) {
+                match show::import_file(&dir, &from, &self.remote) {
                     Ok((s, path)) => self.switch_to(path, s),
                     Err(e) => self.error = Some(format!("Could not import show: {e}")),
                 }
@@ -230,7 +230,7 @@ impl Session {
                 let Some(to) = show_file_dialog().set_file_name(file.to_string_lossy()).save_file() else {
                     return;
                 };
-                match self.to_show().save(&to) {
+                match show::export_file(&self.to_show(), &to) {
                     Ok(()) => self.error = None,
                     Err(e) => self.error = Some(format!("Export failed: {e}")),
                 }
