@@ -307,7 +307,7 @@ async fn icon() -> Response {
 }
 
 /// Origin must match Host (blocks other web pages from driving the mixer via the user's browser).
-fn origin_ok(headers: &HeaderMap) -> bool {
+pub fn origin_ok(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
         return true; // non-browser clients
     };
