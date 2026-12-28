@@ -1,12 +1,10 @@
 //! The Updater: checks GitHub for a newer Release at launch and reports its state for the banner.
 //! An Update is not an Action; this module is independent of the Console and the mixer.
 
-use sha2::{Digest, Sha256};
+use macmischer_release::{parse_version, Release};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
-
-const LATEST_URL: &str = "https://api.github.com/repos/ItsSebis/MacMischer/releases/latest";
 
 /// Where the latest Release comes from. Returns the raw JSON body, or None on any failure.
 pub trait ReleaseFeed: Send + Sync {
@@ -533,8 +531,7 @@ fn fetch_verified(
     let name = platform.asset_name(&u.version);
     let (part, dmg) = (dir.join(format!("{name}.part")), dir.join(&name));
     std::fs::write(&part, &bytes).map_err(|e| format!("cannot save download: {e}"))?;
-    let digest = Sha256::digest(std::fs::read(&part).map_err(|e| e.to_string())?);
-    if format!("{digest:x}") != u.sha256 {
+    if macmischer_release::sha256_hex(&std::fs::read(&part).map_err(|e| e.to_string())?) != u.sha256 {
         let _ = std::fs::remove_file(&part);
         return Err("Download is corrupt (checksum mismatch)".into());
     }
@@ -544,35 +541,11 @@ fn fetch_verified(
 
 /// The Available state for a feed body, if it holds a strictly newer, well-formed Release.
 fn announce(current: &str, json: &str, platform: Platform) -> Option<State> {
-    let v: serde_json::Value = serde_json::from_str(json).ok()?;
-    let tag = v["tag_name"].as_str()?;
-    let version = tag.trim_start_matches('v').to_string();
-    if parse_version(&version)? <= parse_version(current)? {
-        return None;
-    }
-    let notes = v["body"].as_str().unwrap_or_default().to_string();
-    let url = v["html_url"].as_str()?.to_string();
-    // Contract rule 1: the tag is exactly `v<ver>`; anything else is announce-only.
-    let asset = (tag == format!("v{version}")).then(|| contract_asset(&version, &v, platform)).flatten();
+    let Release { version, notes, url, asset } = macmischer_release::newer(current, json, |v| platform.asset_name(v))?;
     Some(match asset {
-        Some((asset_url, sha256)) => State::Updatable(Update { version, notes, url, asset_url, sha256 }),
+        Some(a) => State::Updatable(Update { version, notes, url, asset_url: a.url, sha256: a.sha256 }),
         None => State::Available { version, notes, url },
     })
-}
-
-/// The single asset for `platform` (download URL, lowercase hex digest) if the Release meets the contract.
-fn contract_asset(version: &str, release: &serde_json::Value, platform: Platform) -> Option<(String, String)> {
-    let want = platform.asset_name(version);
-    let mut matching = release["assets"].as_array()?.iter().filter(|a| a["name"].as_str() == Some(want.as_str()));
-    let asset = matching.next()?;
-    if matching.next().is_some() {
-        return None;
-    }
-    let hex = asset["digest"].as_str()?.strip_prefix("sha256:")?;
-    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    Some((asset["browser_download_url"].as_str()?.to_string(), hex.to_ascii_lowercase()))
 }
 
 /// True when the announced Release is not newer than the skipped version.
@@ -588,49 +561,17 @@ fn is_skipped(state: &State, skipped: Option<&str>) -> bool {
     }
 }
 
-/// `major.minor.patch`, numbers only; anything else (e.g. a prerelease suffix) is unparseable.
-fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = s.split('.').map(|p| p.parse::<u64>().ok());
-    let v = (parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some(v)
-}
-
 struct GithubFeed;
 impl ReleaseFeed for GithubFeed {
     fn latest(&self) -> Option<String> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(10)))
-            .build()
-            .into();
-        agent
-            .get(LATEST_URL)
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "MacMischer")
-            .call()
-            .ok()?
-            .body_mut()
-            .read_to_string()
-            .ok()
+        macmischer_release::fetch_latest()
     }
 }
 
 struct HttpDmgs;
 impl DmgSource for HttpDmgs {
     fn download(&self, url: &str) -> Result<Vec<u8>, String> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(std::time::Duration::from_secs(300)))
-            .build()
-            .into();
-        let mut resp = agent
-            .get(url)
-            .header("User-Agent", "MacMischer")
-            .call()
-            .map_err(|e| format!("Download failed: {e}"))?;
-        resp.body_mut()
-            .with_config()
-            .limit(200 * 1024 * 1024)
-            .read_to_vec()
-            .map_err(|e| format!("Download failed: {e}"))
+        macmischer_release::download(url)
     }
 }
 

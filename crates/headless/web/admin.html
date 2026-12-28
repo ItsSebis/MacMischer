@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16171a">
+<title>MacMischer host</title>
+<style>
+:root{--bg:#16171a;--panel:#202226;--raised:#2a2d33;--text:#e6e6e6;--dim:#8a8d93;--line:#33363c;
+  --accent:#4cc2ff;--ink:#04202e;--g:#3dd66b;--y:#f2c94c;--r:#ff4d4d}
+*{box-sizing:border-box}
+html{background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  font-variant-numeric:tabular-nums}
+body{margin:0;padding:max(16px,env(safe-area-inset-top)) 16px 96px}
+main,#login{max-width:720px;margin:0 auto}
+h1{font-size:22px;margin:0}
+h2{font-size:18px;margin:0 0 4px}
+p{margin:0}
+.dim{color:var(--dim)}
+.small{font-size:14px}
+a{color:var(--accent)}
+button,input,select{font:inherit;color:inherit}
+button{border:0;border-radius:8px;padding:9px 16px;background:var(--raised);cursor:pointer}
+button:hover{background:#343840}
+button.primary{background:var(--accent);color:var(--ink);font-weight:600}
+button.danger{background:none;color:var(--r);padding:9px 4px}
+button:disabled{opacity:.5;cursor:default}
+input[type=text],input[type=password],input[type=number],select{background:var(--bg);border:1px solid var(--line);border-radius:8px;
+  padding:8px 10px;width:100%;min-width:0}
+input:focus,select:focus{outline:none;border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);margin:0}
+label.check{display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+
+/* The front panel: the host's three indicators, like the LEDs on a rack unit. */
+.panel{background:linear-gradient(#26292e,#1d1f23);border:1px solid var(--line);border-radius:6px;padding:14px 18px 16px;
+  box-shadow:inset 0 1px 0 #ffffff10;margin:8px 0 28px;position:relative}
+.panel::before,.panel::after{content:"";position:absolute;top:50%;width:9px;height:9px;margin-top:-4px;border-radius:50%;
+  background:radial-gradient(circle at 35% 35%,#5a5e66,#1a1b1e);box-shadow:inset 0 0 0 1px #00000080}
+.panel::before{left:-1px;transform:translateX(-140%)}.panel::after{right:-1px;transform:translateX(140%)}
+.plate{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:14px}
+.plate h1{letter-spacing:.02em}
+.plate .ver{color:var(--dim);font-size:14px}
+.leds{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.led{display:flex;gap:10px;align-items:flex-start;min-width:0}
+.led i{flex:none;width:12px;height:12px;border-radius:50%;margin-top:5px;background:#3a3d43;box-shadow:inset 0 1px 2px #0008}
+.led i.ok{background:var(--g);box-shadow:0 0 8px var(--g),0 0 2px #fff8 inset}
+.led i.warn{background:var(--y);box-shadow:0 0 8px var(--y),0 0 2px #fff8 inset}
+.led i.bad{background:var(--r);box-shadow:0 0 8px var(--r),0 0 2px #fff8 inset}
+.led i.warn.blink{animation:blink 1.2s steps(2,start) infinite}
+@keyframes blink{50%{opacity:.35}}
+.led b{display:block;font-size:13px;font-weight:600;color:var(--dim)}
+.led span{display:block;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+section{border-top:1px solid var(--line);padding:22px 0}
+section>header{margin-bottom:14px}
+.grid{display:grid;grid-template-columns:150px 1fr;gap:12px 16px;align-items:center}
+.grid>label{color:var(--dim)}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row>input[type=text]{flex:1}
+.list{margin:10px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+.list button{width:100%;text-align:left}
+.urls{display:flex;flex-direction:column;gap:2px;font-size:14px}
+
+/* remote pages */
+.page{background:var(--panel);border-radius:10px;padding:14px;margin-top:12px}
+.page .head{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.page .head input{font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:10px}
+.chip{padding:6px 0;width:46px;text-align:center;font-size:13px;border-radius:6px;background:var(--raised)}
+.chip[aria-pressed=true]{background:var(--accent);color:var(--ink);font-weight:600}
+.chips-title{font-size:14px;color:var(--dim);margin-top:12px}
+.empty{color:var(--dim);padding:14px;border:1px dashed var(--line);border-radius:10px;margin-top:12px}
+
+.notes{white-space:pre-wrap;font-size:14px;color:var(--dim);max-height:160px;overflow:auto;background:var(--panel);
+  border-radius:8px;padding:10px 12px;margin-top:10px}
+.err{color:var(--r);font-size:14px}
+
+/* Unsaved changes: the save bar slides in from the bottom. */
+#savebar{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-top:1px solid var(--line);
+  padding:12px 16px max(12px,env(safe-area-inset-bottom));transform:translateY(110%);transition:transform .2s}
+#savebar.show{transform:none}
+#savebar .inner{max-width:720px;margin:0 auto;display:flex;gap:10px;align-items:center}
+#savebar .msg{flex:1;font-size:14px}
+
+#login{max-width:340px;padding-top:12vh}
+#login form{display:flex;flex-direction:column;gap:12px;margin-top:20px}
+[hidden]{display:none!important}
+@media (max-width:560px){
+  .leds{grid-template-columns:1fr}
+  .grid{grid-template-columns:1fr;gap:6px}
+  .grid>label{margin-top:8px}
+  .panel::before,.panel::after{display:none}
+}
+@media (prefers-reduced-motion:reduce){.led i.warn.blink{animation:none}#savebar{transition:none}}
+</style>
+</head>
+<body>
+
+<div id="login" hidden>
+  <h1>MacMischer host</h1>
+  <p class="dim">Sign in to change the remote and updates.</p>
+  <form id="loginForm">
+    <input type="password" id="password" autocomplete="current-password" placeholder="Admin password" required autofocus>
+    <button class="primary" type="submit">Sign in</button>
+    <p class="err" id="loginErr"></p>
+  </form>
+</div>
+
+<main id="app" hidden>
+  <div class="panel" role="status" aria-live="polite">
+    <div class="plate"><h1 id="hostName">MacMischer host</h1><span class="ver" id="version"></span></div>
+    <div class="leds">
+      <div class="led"><i id="ledMixer"></i><div><b>Mixer</b><span id="txtMixer">…</span></div></div>
+      <div class="led"><i id="ledRemote"></i><div><b>Remote</b><span id="txtRemote">…</span></div></div>
+      <div class="led"><i id="ledUpdate"></i><div><b>Software</b><span id="txtUpdate">…</span></div></div>
+    </div>
+  </div>
+
+  <section>
+    <header><h2>Mixer</h2><p class="dim small" id="mixerInfo"></p></header>
+    <div class="grid">
+      <label for="mixer">Address</label>
+      <div class="row">
+        <input type="text" id="mixer" placeholder="Find automatically" inputmode="decimal" autocomplete="off">
+        <button type="button" id="search">Search network</button>
+      </div>
+    </div>
+    <ul class="list" id="found"></ul>
+  </section>
+
+  <section>
+    <header><h2>Remote</h2><p class="dim small">What the iOS app and phones on the network can control.</p></header>
+    <div class="grid">
+      <label for="enabled">Remote</label>
+      <label class="check"><input type="checkbox" id="enabled"> Serve the remote</label>
+      <label for="name">Name in the app</label>
+      <input type="text" id="name" autocomplete="off">
+      <label for="port">Port</label>
+      <input type="number" id="port" min="1024" max="65535">
+      <label for="pin">PIN</label>
+      <input type="text" id="pin" inputmode="numeric" pattern="[0-9]*" placeholder="No PIN" autocomplete="off">
+      <label>Open on a phone</label>
+      <div class="urls" id="urls"></div>
+    </div>
+
+    <header style="margin:26px 0 0"><h2>Pages</h2>
+      <p class="dim small">Each page is a set of strips the remote shows together, for example one musician's monitor mix.</p></header>
+    <div id="pages"></div>
+    <div class="row" style="margin-top:12px">
+      <button type="button" id="addPage">Add page</button>
+      <button type="button" id="importBtn">Import from a show file</button>
+      <input type="file" id="importFile" accept=".toml,.mmshow,text/plain" hidden>
+    </div>
+    <p class="err" id="importErr"></p>
+  </section>
+
+  <section>
+    <header><h2>Software</h2><p class="dim small" id="updInfo"></p></header>
+    <label class="check"><input type="checkbox" id="autoUpdate"> Install updates automatically while nobody uses the remote</label>
+    <div id="updLatest" hidden>
+      <p style="margin-top:14px" id="updTitle"></p>
+      <div class="notes" id="updNotes"></div>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button type="button" id="checkUpd">Check now</button>
+      <button type="button" class="primary" id="installUpd" hidden>Install now</button>
+    </div>
+    <p class="err" id="updErr"></p>
+  </section>
+
+  <section>
+    <header><h2>Admin password</h2></header>
+    <form id="pwForm" class="grid">
+      <label for="pwCur">Current</label><input type="password" id="pwCur" autocomplete="current-password" required>
+      <label for="pwNew">New</label><input type="password" id="pwNew" autocomplete="new-password" minlength="8" required>
+      <span></span><div class="row"><button type="submit">Change password</button><button type="button" class="danger" id="logout">Sign out</button></div>
+    </form>
+    <p class="err" id="pwErr"></p>
+  </section>
+</main>
+
+<div id="savebar"><div class="inner">
+  <span class="msg" id="saveMsg">Unsaved changes</span>
+  <button type="button" id="revert">Discard</button>
+  <button type="button" class="primary" id="save">Save changes</button>
+</div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let status = null;   // last /api/status
+let form = null;     // settings being edited
+let dirty = false;
+
+async function api(method, path, body) {
+  const opt = {method, headers: {}};
+  if (body !== undefined) {
+    opt.headers["Content-Type"] = typeof body === "string" ? "text/plain" : "application/json";
+    opt.body = typeof body === "string" ? body : JSON.stringify(body);
+  }
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error(data.error || "Please sign in"); }
+  if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
+  return data;
+}
+
+function showLogin() {
+  $("app").hidden = true; $("savebar").classList.remove("show"); $("login").hidden = false; $("password").focus();
+}
+
+$("loginForm").onsubmit = async e => {
+  e.preventDefault();
+  $("loginErr").textContent = "";
+  try {
+    await api("POST", "/api/login", {password: $("password").value});
+    $("password").value = "";
+    $("login").hidden = true;
+    form = null; await refresh();
+  } catch (err) { $("loginErr").textContent = err.message; }
+};
+
+// ---- status ----
+async function refresh() {
+  try { status = await api("GET", "/api/status"); } catch { return; }
+  $("app").hidden = false;
+  if (!form || !dirty) { form = structuredClone(status.settings); renderForm(); }
+  renderStatus();
+}
+
+function led(id, level, blink) {
+  $(id).className = (level === "off" ? "" : level) + (blink ? " blink" : "");
+}
+
+function renderStatus() {
+  const s = status, m = s.mixer, rm = s.remote, u = s.update;
+  $("hostName").textContent = s.settings.name || "MacMischer host";
+  $("version").textContent = "Version " + s.version;
+  led("ledMixer", m.status.level, m.status.level === "warn");
+  $("txtMixer").textContent = m.status.level === "ok" ? (m.name || "Connected") : m.status.text;
+  $("mixerInfo").textContent = m.name ? `${m.name} (${m.model}) at ${m.address}` : m.status.text;
+  led("ledRemote", rm.level);
+  const c = rm.clients;
+  $("txtRemote").textContent = rm.level === "ok" ? (c ? `${c} connected` : "Ready") : rm.text;
+  $("urls").innerHTML = "";
+  for (const url of rm.urls) { const a = document.createElement("a"); a.href = a.textContent = url; $("urls").append(a); }
+  if (!rm.urls.length) $("urls").innerHTML = `<span class="dim">${rm.level === "bad" ? esc(rm.text) : "Remote is off"}</span>`;
+
+  // software
+  const l = u.latest;
+  let text = "Up to date", level = "ok";
+  if (u.installing) { text = "Installing " + l.version; level = "warn"; }
+  else if (l) { text = l.version + " available"; level = "warn"; }
+  else if (u.error) { text = "Cannot check"; level = "bad"; }
+  else if (!u.checked_at) { text = "Not checked yet"; level = "off"; }
+  led("ledUpdate", level, u.installing);
+  $("txtUpdate").textContent = text;
+  $("updInfo").textContent = `Version ${s.version}` + (u.checked_at ? `, last checked ${ago(u.checked_at)}` : "") +
+    (u.checking ? ", checking…" : "");
+  $("updLatest").hidden = !l;
+  if (l) {
+    $("updTitle").innerHTML = `Version ${esc(l.version)} is available. <a href="${esc(l.url)}" target="_blank" rel="noopener">Release page</a>`;
+    $("updNotes").textContent = l.notes || "No release notes.";
+  }
+  $("installUpd").hidden = !(l && l.installable && u.can_install) || u.installing;
+  $("updErr").textContent = u.error || (l && !(l.installable && u.can_install)
+    ? "This installation cannot update itself; install the new version by hand (see the release page)." : "");
+  $("checkUpd").disabled = u.checking || u.installing;
+  renderStripNames();
+}
+
+function ago(secs) {
+  const d = Date.now() / 1000 - secs;
+  if (d < 90) return "just now";
+  if (d < 5400) return Math.round(d / 60) + " minutes ago";
+  if (d < 129600) return Math.round(d / 3600) + " hours ago";
+  return new Date(secs * 1000).toLocaleDateString();
+}
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`); }
+
+// ---- the settings form ----
+function markDirty() { dirty = true; $("savebar").classList.add("show"); $("saveMsg").textContent = "Unsaved changes"; }
+
+function renderForm() {
+  const f = form, r = f.remote;
+  $("mixer").value = f.mixer; $("name").value = f.name; $("autoUpdate").checked = f.auto_update;
+  $("enabled").checked = r.enabled; $("port").value = r.port; $("pin").value = r.pin;
+  $("name").placeholder = "The Pi's host name";
+  renderPages();
+}
+
+for (const [id, set] of Object.entries({
+  mixer: v => form.mixer = v.trim(), name: v => form.name = v, port: v => form.remote.port = Number(v),
+  pin: v => form.remote.pin = v.trim(),
+})) $(id).oninput = e => { set(e.target.value); markDirty(); };
+$("enabled").onchange = e => { form.remote.enabled = e.target.checked; markDirty(); };
+// The update switch takes effect at once: it is a single setting, not part of a larger edit.
+$("autoUpdate").onchange = async e => {
+  const on = e.target.checked;
+  form.auto_update = on;
+  if (!dirty) await saveNow(); else markDirty();
+};
+
+function stripName(id) {
+  const s = status && status.strips.find(x => x.id === id);
+  return s ? s.name : id;
+}
+
+function renderPages() {
+  const box = $("pages");
+  box.innerHTML = "";
+  if (!form.remote.pages.length) {
+    box.innerHTML = `<div class="empty">No pages yet. Add one, or import the pages of a show exported from MacMischer on your computer.</div>`;
+    return;
+  }
+  form.remote.pages.forEach((p, i) => box.append(pageEditor(p, i)));
+}
+
+function pageEditor(p, i) {
+  const el = document.createElement("div");
+  el.className = "page";
+  const buses = status ? status.buses : [];
+  el.innerHTML = `
+    <div class="head">
+      <input type="text" class="pname" aria-label="Page name">
+      <button type="button" class="danger del">Delete</button>
+    </div>
+    <div class="grid">
+      <label>Faders control</label>
+      <select class="bus"><option value="">Channel levels</option>${buses.map(b =>
+        `<option value="${b.id}">Sends to ${esc(b.name)} (${b.id})</option>`).join("")}</select>
+      <label>Level cap</label>
+      <div class="row"><label class="check"><input type="checkbox" class="cap"> Limit to</label>
+        <input type="number" class="maxdb" step="0.5" min="-30" max="10" style="width:90px"> <span class="dim">dB</span></div>
+      <label>Meters</label>
+      <label class="check"><input type="checkbox" class="meters"> Show meters</label>
+    </div>
+    <div class="chips-title">Strips on this page</div>
+    <div class="chips"></div>`;
+  const q = s => el.querySelector(s);
+  q(".pname").value = p.name;
+  q(".pname").oninput = e => { p.name = e.target.value; markDirty(); };
+  q(".del").onclick = () => { form.remote.pages.splice(i, 1); renderPages(); markDirty(); };
+  q(".bus").value = p.bus || "";
+  q(".bus").onchange = e => { p.bus = e.target.value || null; markDirty(); };
+  const cap = q(".cap"), maxdb = q(".maxdb");
+  cap.checked = p.max_db != null; maxdb.value = p.max_db ?? 0; maxdb.disabled = !cap.checked;
+  cap.onchange = () => { p.max_db = cap.checked ? Number(maxdb.value) : null; maxdb.disabled = !cap.checked; markDirty(); };
+  maxdb.oninput = () => { if (cap.checked) { p.max_db = Number(maxdb.value); markDirty(); } };
+  q(".meters").checked = p.meters;
+  q(".meters").onchange = e => { p.meters = e.target.checked; markDirty(); };
+  const chips = q(".chips");
+  const order = status ? status.strips.map(s => s.id) : [];
+  for (const id of order) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "chip"; b.dataset.id = id; b.textContent = id;
+    b.setAttribute("aria-pressed", p.strips.includes(id));
+    b.onclick = () => {
+      const on = p.strips.includes(id);
+      p.strips = on ? p.strips.filter(x => x !== id) : [...p.strips, id].sort((a, c) => order.indexOf(a) - order.indexOf(c));
+      b.setAttribute("aria-pressed", !on);
+      markDirty();
+    };
+    chips.append(b);
+  }
+  renderStripNames(el);
+  return el;
+}
+
+// Strip names come from the mixer and can change while the page is open.
+function renderStripNames(root = document) {
+  for (const b of root.querySelectorAll(".chip")) b.title = stripName(b.dataset.id);
+}
+
+$("addPage").onclick = () => {
+  form.remote.pages.push({name: `Page ${form.remote.pages.length + 1}`, strips: [], max_db: null, meters: true, bus: null});
+  renderPages(); markDirty();
+  const names = document.querySelectorAll(".pname"); names[names.length - 1].select();
+};
+
+$("importBtn").onclick = () => $("importFile").click();
+$("importFile").onchange = async e => {
+  const file = e.target.files[0]; e.target.value = "";
+  $("importErr").textContent = "";
+  if (!file) return;
+  try {
+    const pages = await api("POST", "/api/import", await file.text());
+    if (!pages.length) throw new Error("That show file has no remote pages.");
+    form.remote.pages.push(...pages); renderPages(); markDirty();
+  } catch (err) { $("importErr").textContent = err.message; }
+};
+
+async function saveNow() {
+  $("save").disabled = true;
+  try {
+    await api("PUT", "/api/settings", form);
+    dirty = false; $("savebar").classList.remove("show");
+    await refresh();
+  } catch (err) {
+    $("savebar").classList.add("show"); $("saveMsg").innerHTML = `<span class="err">${esc(err.message)}</span>`;
+  } finally { $("save").disabled = false; }
+}
+$("save").onclick = saveNow;
+$("revert").onclick = () => { dirty = false; $("savebar").classList.remove("show"); form = structuredClone(status.settings); renderForm(); };
+
+// ---- mixer search ----
+$("search").onclick = async () => {
+  const list = $("found"), btn = $("search");
+  btn.disabled = true; btn.textContent = "Searching…"; list.innerHTML = "";
+  try {
+    const found = await api("GET", "/api/mixers");
+    if (!found.length) list.innerHTML = `<li class="dim small">No mixer answered. Check that it is on and on the same network, or type its address.</li>`;
+    for (const m of found) {
+      const li = document.createElement("li"), b = document.createElement("button");
+      b.type = "button"; b.textContent = `Use ${m.name} (${m.model}) at ${m.address}`;
+      b.onclick = () => { $("mixer").value = form.mixer = m.address; list.innerHTML = ""; markDirty(); };
+      li.append(b); list.append(li);
+    }
+  } catch (err) { list.innerHTML = `<li class="err">${esc(err.message)}</li>`; }
+  btn.disabled = false; btn.textContent = "Search network";
+};
+
+// ---- software ----
+$("checkUpd").onclick = async () => { await api("POST", "/api/update/check").catch(() => {}); setTimeout(refresh, 1500); };
+$("installUpd").onclick = async () => {
+  if (!confirm("Install the update now? The remote restarts and connected phones reconnect after a few seconds.")) return;
+  try { await api("POST", "/api/update/install"); refresh(); } catch (err) { $("updErr").textContent = err.message; }
+};
+
+// ---- account ----
+$("pwForm").onsubmit = async e => {
+  e.preventDefault(); $("pwErr").textContent = "";
+  try {
+    await api("POST", "/api/password", {current: $("pwCur").value, new: $("pwNew").value});
+    $("pwCur").value = $("pwNew").value = "";
+    showLogin(); $("loginErr").textContent = "Password changed. Sign in with the new one.";
+  } catch (err) { $("pwErr").textContent = err.message; }
+};
+$("logout").onclick = async () => { await api("POST", "/api/logout").catch(() => {}); showLogin(); };
+
+refresh();
+setInterval(() => { if ($("login").hidden) refresh(); }, 2000);
+</script>
+</body>
+</html>
