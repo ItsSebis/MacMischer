@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/xair-proto", "crates/xair-core", "crates/xair-mock", "crates/app", "crates/xair-remote", "tools/icon-gen"]
+members = ["crates/xair-proto", "crates/xair-core", "crates/xair-mock", "crates/app", "crates/xair-remote", "crates/release", "crates/headless", "tools/icon-gen"]
 
 [workspace.package]
 version = "0.2.1"
@@ -12,6 +12,7 @@ xair-proto = { path = "crates/xair-proto" }
 xair-core = { path = "crates/xair-core" }
 xair-mock = { path = "crates/xair-mock" }
 xair-remote = { path = "crates/xair-remote" }
+macmischer-release = { path = "crates/release" }
 rosc = "0.11"
 if-addrs = "0.15"
 crossbeam-channel = "0.5"

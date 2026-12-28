@@ -1,0 +1,11 @@
+[package]
+name = "macmischer-release"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Finding and fetching a newer Release on GitHub; shared by the desktop updater and the headless host.
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+ureq.workspace = true

@@ -2160,6 +2160,7 @@ dependencies = [
  "eframe",
  "image",
  "libc",
+ "macmischer-release",
  "midir",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -2168,18 +2169,29 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "toml",
  "tracing",
  "tracing-subscriber",
  "tray-icon",
- "ureq",
  "winresource",
  "xair-core",
  "xair-mock",
  "xair-proto",
  "xair-remote",
+]
+
+[[package]]
+name = "macmischer-headless"
+version = "0.2.1"
+
+[[package]]
+name = "macmischer-release"
+version = "0.2.1"
+dependencies = [
+ "serde_json",
+ "sha2",
+ "ureq",
 ]
 
 [[package]]
