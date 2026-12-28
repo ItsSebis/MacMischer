@@ -1,5 +1,5 @@
-# Publishes a Release when a `v<ver>` tag is pushed: builds the app on all three platforms, then
-# creates the GitHub Release with the three assets at once (so the in-app updater never sees a
+# Publishes a Release when a `v<ver>` tag is pushed: builds the app on all three platforms and the
+# headless host for the Raspberry Pi, then creates the GitHub Release with the four assets at once (so the in-app updater never sees a
 # half-built Release). Asset names and rules: docs/RELEASING.md.
 name: release
 
@@ -22,6 +22,9 @@ jobs:
             name: windows
           - os: ubuntu-22.04
             name: linux
+          # Headless host for the Raspberry Pi (64-bit ARM; 22.04's glibc runs on Raspberry Pi OS 12+).
+          - os: ubuntu-22.04-arm
+            name: pi
     # The macOS build goes to our own Mac when the repo variable MAC_RUNNER is set (see ci.yml):
     # GitHub's macOS runners were unavailable for hours at a time.
     runs-on: ${{ matrix.name == 'macos' && vars.MAC_RUNNER != '' && fromJSON(vars.MAC_RUNNER) || matrix.os }}
@@ -46,7 +49,17 @@ jobs:
           sudo apt-get install -y libasound2-dev libudev-dev
 
       - name: Test
+        if: matrix.name != 'pi'
         run: cargo test --workspace --release
+
+      # ---- Raspberry Pi: the bare headless executable (no GUI libraries needed) ----
+      - name: Build headless host
+        if: matrix.name == 'pi'
+        run: |
+          cargo test --release -p macmischer-headless -p macmischer-release -p xair-remote
+          cargo build --release -p macmischer-headless
+          mkdir -p dist
+          cp target/release/macmischer-headless "dist/MacMischer-$VER-linux-arm64-headless"
 
       # ---- macOS: DMG with MacMischer.app at its top level ----
       - name: Build DMG
@@ -96,7 +109,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -l dist
-          test "$(ls dist | wc -l)" -eq 3
+          test "$(ls dist | wc -l)" -eq 4
           tools/release/notes.sh "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" | tee notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
             --title "$GITHUB_REF_NAME" --notes-file notes.md
@@ -106,4 +119,4 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets \
             --jq '.assets[] | "\(.name) \(.digest)"' | tee digests
-          test "$(grep -c ' sha256:' digests)" -eq 3
+          test "$(grep -c ' sha256:' digests)" -eq 4

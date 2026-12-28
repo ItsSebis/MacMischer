@@ -1,0 +1,25 @@
+# MacMischer headless host (docs/HEADLESS.md). Installed by tools/pi/install.sh.
+[Unit]
+Description=MacMischer headless remote host
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=macmischer
+Group=macmischer
+ExecStart=/opt/macmischer/macmischer-headless
+# Settings and the admin password live in /var/lib/macmischer (passed as STATE_DIRECTORY).
+StateDirectory=macmischer
+StateDirectoryMode=0700
+# An installed Update makes the host exit; this starts the new version.
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+# The host replaces its own program when it updates.
+ReadWritePaths=/opt/macmischer
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

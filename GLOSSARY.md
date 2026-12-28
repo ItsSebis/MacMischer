@@ -65,5 +65,9 @@ A published, versioned build of MacMischer on GitHub, with one asset per platfor
 _Avoid_: version (for the published artifact), build
 
 **Update**:
-Replacing the installed app with a newer Release, only after the Operator confirms.
+Replacing the installed app with a newer Release, only after the Operator confirms. The Headless host is the exception: it installs Updates on its own while no remote client is connected (ADR 0003).
 _Avoid_: upgrade, patch, auto-update
+
+**Headless host**:
+MacMischer without a window (`macmischer-headless`), e.g. on a Raspberry Pi: it only connects to the mixer and serves the web remote, configured on its password-protected admin page.
+_Avoid_: server, daemon, Pi version

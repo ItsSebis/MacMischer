@@ -22,9 +22,21 @@ and `install -Dm644 assets/macmischer.desktop ~/.local/share/applications/macmis
 
 ## Releases and updates
 
-Pushing a `v<ver>` tag builds and publishes a DMG (macOS), an installer (Windows) and an AppImage (Linux). The app checks GitHub at launch and, after you confirm, installs the new version for your platform in place. Details: [docs/RELEASING.md](docs/RELEASING.md).
+Pushing a `v<ver>` tag builds and publishes a DMG (macOS), an installer (Windows), an AppImage (Linux) and the headless host for the Raspberry Pi. The app checks GitHub at launch and, after you confirm, installs the new version for your platform in place. Details: [docs/RELEASING.md](docs/RELEASING.md).
 
 The icon source is `assets/icon/icon.svg`; regenerate PNGs with `cargo run -p icon-gen`.
+
+## Headless host (Raspberry Pi)
+
+`macmischer-headless` serves the web remote for the iOS app and phones without the desktop app, as a
+systemd service on a Raspberry Pi, with a password-protected admin page for the remote settings and
+automatic updates. Install on 64-bit Raspberry Pi OS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ItsSebis/MacMischer/main/tools/pi/install.sh | sudo bash
+```
+
+Details: [docs/HEADLESS.md](docs/HEADLESS.md).
 
 ## Keyboard
 
